@@ -1,0 +1,14 @@
+# Manually clear a single motor fault and re-enable that motor.
+# The hardware instance owns the CAN bus and verifies the response before
+# reporting success. This request never enables the whole arm.
+uint8 CLEAR_AND_ENABLE=0
+uint8 REARM_CONTROL=1
+uint8 operation
+uint8 joint_index
+bool operator_confirmed
+---
+bool success
+bool verified
+uint8 pattern
+uint32 fault
+string message

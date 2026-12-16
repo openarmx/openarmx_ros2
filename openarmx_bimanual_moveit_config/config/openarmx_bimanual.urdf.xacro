@@ -2,7 +2,7 @@
 <!--
    Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
 
-   Copyright (c) 2026 Chengdu Changshu Robot Co., Ltd.
+   Copyright (c) 2026 Tianjin Oribot Intelligent Robot Co., Ltd.
    https://www.openarmx.com
 
    This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike
@@ -16,9 +16,10 @@
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="openarmx_bimanual">
     <xacro:arg name="initial_positions_file" default="initial_positions.yaml" />
     <xacro:arg name="hardware_type" default="real" />
+    <xacro:arg name="bimanual" default="true" />
 
     <!-- Import openarmx_bimanual urdf file -->
-    <xacro:include filename="$(find openarmx_description)/urdf/robot/v10.urdf.xacro" />
+    <xacro:include filename="$(find openarmx_integrated_description)/urdf/robot/openarmx.urdf.xacro" />
 
     <link name="base_link"/>
     <joint name="world_to_pedestal" type="fixed">

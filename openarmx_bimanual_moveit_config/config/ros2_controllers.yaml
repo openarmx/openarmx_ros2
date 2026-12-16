@@ -1,6 +1,6 @@
 # Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
 #
-# Copyright (c) 2026 Chengdu Changshu Robot Co., Ltd.
+# Copyright (c) 2026 Tianjin Oribot Intelligent Robot Co., Ltd.
 # https://www.openarmx.com
 #
 # This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike
@@ -15,7 +15,7 @@
 # This config file is used by ros2_control
 controller_manager:
   ros__parameters:
-    update_rate: 100 # Hz
+    update_rate: 200 # Hz
 
     left_joint_trajectory_controller:
       type: joint_trajectory_controller/JointTrajectoryController
@@ -68,18 +68,8 @@ right_joint_trajectory_controller:
 
 left_gripper_controller:
   ros__parameters:
-    joints:
-      - openarmx_left_finger_joint1
-    command_interfaces:
-      - position
-    state_interfaces:
-      - position
+    joint: openarmx_left_finger_joint1
 
 right_gripper_controller:
   ros__parameters:
-    joints:
-      - openarmx_right_finger_joint1
-    command_interfaces:
-      - position
-    state_interfaces:
-      - position
+    joint: openarmx_right_finger_joint1

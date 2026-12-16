@@ -2,3 +2,9 @@
 .DS_Store
 .vscode/
 __pycache__/
+/build*/
+/install*/
+/log*/
+
+*.py[cod]
+.pytest_cache/

@@ -1,0 +1,34 @@
+<!--
+   Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
+
+   Copyright (c) 2026 Tianjin Oribot Intelligent Robot Co., Ltd.
+   https://www.openarmx.com
+
+   This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike
+   4.0 International License (CC BY-NC-SA 4.0).
+
+   To view a copy of this license, visit:
+   http://creativecommons.org/licenses/by-nc-sa/4.0/
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+-->
+
+<library path="openarmx_hardware">
+  <class name="openarmx_hardware/TorqueGuardTestSystem" type="openarmx_hardware::TorqueGuardTestSystem" base_class_type="hardware_interface::SystemInterface">
+    <description>Explicitly gated test-only backend, never opens CAN.</description>
+  </class>
+  <class name="openarmx_hardware/ArmHardware"
+         type="openarmx_hardware::ArmHardware"
+         base_class_type="hardware_interface::SystemInterface">
+    <description>
+      Modular pure 7-DOF Arm hardware interface (Joints 1..7 only; Layer-1 250 Hz CAN scheduler owner).
+    </description>
+  </class>
+  <class name="openarmx_hardware/GripperHardware"
+         type="openarmx_hardware::GripperHardware"
+         base_class_type="hardware_interface::SystemInterface">
+    <description>
+      Modular independent Gripper hardware interface (Joint 8 only; supports shared_can Layer-2 time-slicing and standalone_can).
+    </description>
+  </class>
+</library>

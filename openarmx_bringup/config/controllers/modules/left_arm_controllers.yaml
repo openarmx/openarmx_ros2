@@ -1,0 +1,372 @@
+# Atomic Controller Configuration: Left Arm ONLY (Joints 1..7)
+# Zero gripper / right-arm coupling. Uses full OpenArmXForwardCommandController
+# with Pinocchio RNEA gravity/dynamics feedforward and safety limits.
+controller_manager:
+  ros__parameters:
+    update_rate: 250
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+    left_forward_position_controller:
+      type: openarmx_forward_controller/OpenArmXForwardCommandController
+
+    left_forward_velocity_controller:
+      type: openarmx_forward_controller/OpenArmXForwardCommandController
+
+    left_joint_trajectory_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+
+    left_cartesian_trajectory_controller:
+      type: openarmx_cartesian_trajectory_controller/CartesianTrajectoryController
+
+    left_cartesian_controller:
+      type: openarmx_cartesian_controller/OpenArmXCartesianController
+
+joint_state_broadcaster:
+  ros__parameters:
+    {}
+
+left_forward_position_controller:
+  ros__parameters:
+    joints:
+      - openarmx_left_joint1
+      - openarmx_left_joint2
+      - openarmx_left_joint3
+      - openarmx_left_joint4
+      - openarmx_left_joint5
+      - openarmx_left_joint6
+      - openarmx_left_joint7
+    control_mode: mit
+    rnea_enable: true
+    feedforward_scale: 0.8
+    gravity:
+      - 0.0
+      - 0.0
+      - -9.81
+    command_timeout_s: 0.1
+    q_only_derivatives: zero
+    velocity_law: direct
+    velocity_limit_enable: true
+    acceleration_limit_enable: false
+    max_velocity:
+      - 4.5
+      - 4.5
+      - 6.0
+      - 6.0
+      - 9.9
+      - 9.9
+      - 9.9
+    max_acceleration:
+      - 2.0
+      - 2.0
+      - 2.0
+      - 2.0
+      - 3.0
+      - 3.5
+      - 3.5
+    max_effort:
+      - 120.0
+      - 120.0
+      - 60.0
+      - 60.0
+      - 14.0
+      - 14.0
+      - 14.0
+    kp_joint1: 150.0
+    kd_joint1: 15.0
+    kp_joint2: 150.0
+    kd_joint2: 15.0
+    kp_joint3: 150.0
+    kd_joint3: 20.0
+    kp_joint4: 150.0
+    kd_joint4: 15.0
+    kp_joint5: 50.0
+    kd_joint5: 2.5
+    kp_joint6: 50.0
+    kd_joint6: 2.5
+    kp_joint7: 50.0
+    kd_joint7: 2.5
+    feedforward_effort_limit_enable: true
+    feedforward_slew_rate_enable: true
+    feedforward_effort_limit:
+      - 20.0
+      - 20.0
+      - 7.0
+      - 7.0
+      - 2.0
+      - 2.0
+      - 2.0
+    feedforward_slew_rate:
+      - 8.0
+      - 8.0
+      - 4.0
+      - 4.0
+      - 2.0
+      - 2.0
+      - 2.0
+
+left_forward_velocity_controller:
+  ros__parameters:
+    joints:
+      - openarmx_left_joint1
+      - openarmx_left_joint2
+      - openarmx_left_joint3
+      - openarmx_left_joint4
+      - openarmx_left_joint5
+      - openarmx_left_joint6
+      - openarmx_left_joint7
+    control_mode: speed
+    rnea_enable: false
+    feedforward_scale: 0.8
+    gravity:
+      - 0.0
+      - 0.0
+      - -9.81
+    command_timeout_s: 0.1
+    q_only_derivatives: zero
+    velocity_law: direct
+    velocity_limit_enable: true
+    acceleration_limit_enable: false
+    max_velocity:
+      - 4.5
+      - 4.5
+      - 6.0
+      - 6.0
+      - 9.9
+      - 9.9
+      - 9.9
+    max_acceleration:
+      - 2.0
+      - 2.0
+      - 2.0
+      - 2.0
+      - 3.0
+      - 3.5
+      - 3.5
+    max_effort:
+      - 120.0
+      - 120.0
+      - 60.0
+      - 60.0
+      - 14.0
+      - 14.0
+      - 14.0
+    kp_joint1: 150.0
+    kd_joint1: 15.0
+    kp_joint2: 150.0
+    kd_joint2: 15.0
+    kp_joint3: 150.0
+    kd_joint3: 20.0
+    kp_joint4: 150.0
+    kd_joint4: 15.0
+    kp_joint5: 50.0
+    kd_joint5: 2.5
+    kp_joint6: 50.0
+    kd_joint6: 2.5
+    kp_joint7: 50.0
+    kd_joint7: 2.5
+    feedforward_effort_limit_enable: true
+    feedforward_slew_rate_enable: true
+    feedforward_effort_limit:
+      - 20.0
+      - 20.0
+      - 7.0
+      - 7.0
+      - 2.0
+      - 2.0
+      - 2.0
+    feedforward_slew_rate:
+      - 8.0
+      - 8.0
+      - 4.0
+      - 4.0
+      - 2.0
+      - 2.0
+      - 2.0
+
+left_joint_trajectory_controller:
+  ros__parameters:
+    joints:
+      - openarmx_left_joint1
+      - openarmx_left_joint2
+      - openarmx_left_joint3
+      - openarmx_left_joint4
+      - openarmx_left_joint5
+      - openarmx_left_joint6
+      - openarmx_left_joint7
+    command_interfaces:
+      - position
+    state_interfaces:
+      - position
+      - velocity
+    state_publish_rate: 250.0
+    action_monitor_rate: 50.0
+    allow_partial_joints_goal: false
+    constraints:
+      goal_time: 1.0
+      stopped_velocity_tolerance: 0.05
+      openarmx_left_joint1:
+        goal: 0.01
+      openarmx_left_joint2:
+        goal: 0.01
+      openarmx_left_joint3:
+        goal: 0.01
+      openarmx_left_joint4:
+        goal: 0.01
+      openarmx_left_joint5:
+        goal: 0.01
+      openarmx_left_joint6:
+        goal: 0.01
+      openarmx_left_joint7:
+        goal: 0.01
+
+left_cartesian_controller:
+  ros__parameters:
+    joints:
+      - openarmx_left_joint1
+      - openarmx_left_joint2
+      - openarmx_left_joint3
+      - openarmx_left_joint4
+      - openarmx_left_joint5
+      - openarmx_left_joint6
+      - openarmx_left_joint7
+    control_mode: mit
+    base_frame: openarmx_body_link0
+    tip_frame: openarmx_left_link7_pico
+    solver_type: qp
+    response_mode: precision
+    nonconverged_policy: best_effort
+    max_fallback_cycles: 8
+    rnea_enable: true
+    rnea_acceleration_enable: true
+    feedforward_scale: 0.8
+    gravity: [0.0, 0.0, -9.81]
+    velocity_limit_enable: true
+    acceleration_limit_enable: true
+    jerk_limit_enable: false
+    max_velocity: [2.5, 2.5, 3.0, 3.0, 3.5, 3.5, 3.5]
+    max_acceleration: [10.0, 10.0, 12.0, 12.0, 14.0, 14.0, 14.0]
+    max_jerk: [50.0, 50.0, 50.0, 50.0, 50.0, 50.0, 50.0]
+    max_effort: [120.0, 120.0, 60.0, 60.0, 14.0, 14.0, 14.0]
+    output_shaping_enable: true
+    shaping_frequency: 8.0
+    shaping_damping: 1.0
+    tracking_leash_enable: true
+    tracking_leash_rad: [0.22, 0.22, 0.25, 0.25, 0.32, 0.32, 0.32]
+    max_single_tick_step_rad: 0.15
+    pose_feedforward_enable: true
+    input_velocity_cutoff_hz: 6.0
+    max_pos_fb_err_m: 0.08
+    max_rot_fb_err_rad: 0.35
+    elbow_singularity_reg_enable: true
+    pose_kp_linear: 8.0
+    pose_kp_angular: 6.0
+    dls_damping: 0.02
+    dls_iterations: 6
+    dls_step: 0.5
+    dls_tolerance: 0.0001
+    dls_max_iter_joint_step: 0.15
+    qp_smooth_weight: 0.08
+    qp_damping: 0.001
+    qp_max_iterations: 40
+    qp_nullspace_posture_enable: true
+    qp_nullspace_weight: 0.10
+    qp_nullspace_kp: 3.5
+    qp_posture_nominal: [0.0, -0.08, 0.0, 1.40, 0.0, 0.0, 0.0]
+    qp_posture_weights: [0.4, 3.0, 0.0, 0.8, 0.4, 1.0, 0.4]
+    fd_stiffness_linear: 160.0
+    fd_stiffness_angular: 120.0
+    fd_damping_250hz: 0.96
+    fd_virtual_inertia: 0.10
+    fd_velocity_tracking_gain: 12.0
+    fd_velocity_reg: 0.02
+    fd_nullspace_damping_gain: 18.0
+    kp_joint1: 150.0
+    kd_joint1: 15.0
+    kp_joint2: 150.0
+    kd_joint2: 15.0
+    kp_joint3: 150.0
+    kd_joint3: 20.0
+    kp_joint4: 150.0
+    kd_joint4: 15.0
+    kp_joint5: 50.0
+    kd_joint5: 2.5
+    kp_joint6: 50.0
+    kd_joint6: 2.5
+    kp_joint7: 50.0
+    kd_joint7: 2.5
+    feedforward_effort_limit_enable: true
+    feedforward_slew_rate_enable: true
+    feedforward_effort_limit: [20.0, 20.0, 7.0, 7.0, 2.0, 2.0, 2.0]
+    feedforward_slew_rate: [8.0, 8.0, 4.0, 4.0, 2.0, 2.0, 2.0]
+    mit_tracking_comp_enable: true
+    tracking_kp: [280.0, 280.0, 180.0, 160.0, 70.0, 70.0, 70.0]
+    tracking_ki: [400.0, 400.0, 260.0, 240.0, 90.0, 90.0, 90.0]
+    tracking_i_limit: [6.0, 6.0, 3.5, 3.5, 1.2, 1.2, 1.2]
+    tracking_i_leak_s: 4.0
+    tracking_kv: [14.0, 14.0, 6.0, 0.0, 0.0, 0.0, 0.0]
+    tracking_kv_cutoff_hz: 10.0
+    friction_coulomb: [0.45, 0.30, 0.22, 0.35, 0.08, 0.10, 0.08]
+    friction_vel_eps: 0.015
+    cogging_comp_enable: true
+    cogging_cycles_per_rev: [189.0, 189.0, 189.0, 189.0, 140.0, 140.0, 140.0]
+    cogging_adapt_gain: [120.0, 100.0, 60.0, 60.0, 25.0, 25.0, 35.0]
+    cogging_torque_limit: [1.8, 1.5, 0.8, 0.8, 0.25, 0.25, 0.40]
+    cogging_leak_s: 15.0
+    command_timeout_s: 0.20
+    wrench_timeout_s: 0.15
+    pose_jump_guard_enable: true
+    max_pose_jump_pos_m: 0.35
+    max_pose_jump_rot_rad: 1.50
+    max_cartesian_linear_speed: 0.50
+    max_cartesian_angular_speed: 1.50
+    wrench_admittance_enable: true
+    wrench_effort_feedforward_enable: false
+    max_wrench_force: 30.0
+    max_wrench_torque: 8.0
+
+left_cartesian_trajectory_controller:
+  ros__parameters:
+    joints:
+      - openarmx_left_joint1
+      - openarmx_left_joint2
+      - openarmx_left_joint3
+      - openarmx_left_joint4
+      - openarmx_left_joint5
+      - openarmx_left_joint6
+      - openarmx_left_joint7
+    command_interfaces:
+      - position
+    state_interfaces:
+      - position
+      - velocity
+    state_publish_rate: 250.0
+    action_monitor_rate: 50.0
+    allow_partial_joints_goal: false
+    kinematics.base: openarmx_body_link0
+    kinematics.tip: openarmx_left_link7_pico
+    kinematics.plugin_name: kinematics_interface_kdl/KinematicsInterfaceKDL
+    kinematics.plugin_package: kinematics_interface
+    kinematics.alpha: 0.01
+    max_cartesian_speed: 0.10
+    max_angular_speed: 0.50
+    resample_dt: 0.01
+    validation_mode: strict   # Unified for BOTH MIT & CSP Cartesian trajectory controllers: strict | best_effort
+    constraints:
+      goal_time: 1.0
+      stopped_velocity_tolerance: 0.05
+      openarmx_left_joint1:
+        goal: 0.01
+      openarmx_left_joint2:
+        goal: 0.01
+      openarmx_left_joint3:
+        goal: 0.01
+      openarmx_left_joint4:
+        goal: 0.01
+      openarmx_left_joint5:
+        goal: 0.01
+      openarmx_left_joint6:
+        goal: 0.01
+      openarmx_left_joint7:
+        goal: 0.01

@@ -1,0 +1,15 @@
+# Read or write the ORIBOT CAN command watchdog for every motor in one arm.
+# A write request applies the same value to all arm motors and the gripper.
+# The motor manuals define 20000 ticks as approximately 1 second; zero disables it.
+bool write
+bool enabled
+uint32 timeout_ticks
+---
+bool success
+bool read_complete
+string message
+bool enabled
+uint32 timeout_ticks
+float64 timeout_ms
+uint32[] motor_ids
+uint32[] timeout_ticks_per_motor

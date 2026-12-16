@@ -1,0 +1,5 @@
+<library path="openarmx_forward_controller">
+ <class name="openarmx_forward_controller/OpenArmXForwardCommandController" type="openarmx_forward_controller::ForwardController" base_class_type="controller_interface::ControllerInterface">
+  <description>Mode-aware seven-axis reference executor with MIT RNEA.</description>
+ </class>
+</library>

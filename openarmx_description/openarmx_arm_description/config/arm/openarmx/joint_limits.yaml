@@ -1,0 +1,57 @@
+joint1:
+  limit:
+    lower: -1.25
+    upper: 3.344396
+    velocity: 10.47
+    effort: 120
+
+joint2:
+  limit:
+    lower: -1.5882496193148399
+    upper: 1.6057029118347832
+    velocity: 10.47
+    effort: 120
+
+# Per-arm J2 bounds after mirroring and +/- pi/2 offset:
+# left [-182, +1] deg, right [-1, +182] deg.
+left_joint2:
+  limit:
+    lower: -1.5882496193148399
+    upper: 1.6057029118347832
+    velocity: 10.47
+    effort: 120
+
+joint3:
+  limit:
+    lower: -1.57
+    upper: 1.57
+    velocity: 10.47
+    effort: 60
+
+joint4:
+  limit:
+    lower: 0.0
+    upper: 1.8
+    velocity: 10.47
+    effort: 60
+
+joint5:
+  limit:
+    lower: -1.50
+    upper: 1.50
+    velocity: 10.47
+    effort: 14
+
+joint6:
+  limit:
+    lower: -0.75
+    upper: 0.75
+    velocity: 10.47
+    effort: 14
+
+joint7:
+  limit:
+    lower: -1.40
+    upper: 1.40
+    velocity: 10.47
+    effort: 14

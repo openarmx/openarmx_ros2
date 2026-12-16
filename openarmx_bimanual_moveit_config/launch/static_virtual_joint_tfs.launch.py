@@ -1,6 +1,6 @@
 # Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
 #
-# Copyright (c) 2026 Chengdu Changshu Robot Co., Ltd.
+# Copyright (c) 2026 Tianjin Oribot Intelligent Robot Co., Ltd.
 # https://www.openarmx.com
 #
 # This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike
@@ -18,5 +18,5 @@ from moveit_configs_utils.launches import generate_static_virtual_joint_tfs_laun
 
 def generate_launch_description():
     moveit_config = MoveItConfigsBuilder(
-        "openarm", package_name="openarmx_bimanual_moveit_config").to_moveit_configs()
+        "openarmx_bimanual", package_name="openarmx_bimanual_moveit_config").to_moveit_configs()
     return generate_static_virtual_joint_tfs_launch(moveit_config)

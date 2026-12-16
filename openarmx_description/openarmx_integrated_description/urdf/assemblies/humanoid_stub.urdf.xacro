@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Future Bipedal Humanoid Assembly Extension Stub.
+  Demonstrates how the modular bimanual upper body mounts onto a lower-body / waist link
+  by reference only (zero duplicated arm or end-effector definitions).
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="openarmx_humanoid">
+
+  <xacro:arg name="lower_body_mount" default="pelvis_upper_mount" />
+  <xacro:arg name="parent" default="$(arg lower_body_mount)" />
+  <xacro:arg name="create_parent_link" default="false" />
+  <xacro:arg name="xyz" default="0 0 0" />
+  <xacro:arg name="rpy" default="0 0 0" />
+
+  <!-- Placeholder lower-body root link; replace with <xacro:include> of biped_legs_macro.xacro -->
+  <link name="$(arg lower_body_mount)" />
+
+  <xacro:include filename="$(find openarmx_integrated_description)/urdf/assemblies/bimanual.urdf.xacro" />
+
+</robot>

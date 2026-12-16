@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>openarmx_cartesian_controller</name>
+  <version>0.1.0</version>
+  <description>Real-time 250 Hz ros2_control Cartesian controller for OpenArmX with pluggable DLS/QP/FD solvers, default-open Pose/Twist/Wrench secondary-development interfaces, and Pinocchio RNEA feedforward.</description>
+  <maintainer email="openarmrobot@gmail.com">OpenArmX</maintainer>
+  <license>CC-BY-NC-SA-4.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>controller_interface</depend>
+  <depend>geometry_msgs</depend>
+  <depend>hardware_interface</depend>
+  <depend>pluginlib</depend>
+  <depend>rclcpp</depend>
+  <depend>rclcpp_lifecycle</depend>
+  <depend>realtime_tools</depend>
+  <depend>std_msgs</depend>
+  <depend>eigen</depend>
+  <depend>pinocchio</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

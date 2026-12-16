@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Standalone Right Arm URDF (Joints 1..7 ONLY).
+  Zero left-arm or gripper links/joints. Ready for independent RViz, simulation, or control.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="openarmx_right_arm">
+
+  <xacro:include filename="$(find openarmx_arm_description)/urdf/modules/arm_macro.xacro" />
+  <xacro:include filename="$(find openarmx_arm_description)/urdf/ros2_control/arm.ros2_control.xacro" />
+
+  <xacro:arg name="arm_type" default="openarmx" />
+  <xacro:arg name="arm_prefix" default="right_" />
+  <xacro:arg name="no_prefix" default="false" />
+  <xacro:arg name="parent" default="world" />
+  <xacro:arg name="xyz" default="0 0 0" />
+  <xacro:arg name="rpy" default="0 0 0" />
+
+  <xacro:arg name="ros2_control" default="false" />
+  <xacro:arg name="can_interface" default="can0" />
+  <xacro:arg name="use_fake_hardware" default="false" />
+  <xacro:arg name="fake_sensor_commands" default="false" />
+  <xacro:arg name="hardware_plugin" default="openarmx_hardware/ArmHardware" />
+  <xacro:arg name="can_fd" default="false" />
+  <xacro:arg name="control_mode" default="mit" />
+  <xacro:arg name="csp_speed_limit" default="0.5" />
+  <xacro:arg name="speed_mode_limit" default="0.5" />
+  <xacro:arg name="speed_velocity_law" default="0" />
+  <xacro:arg name="speed_kout" default="20.0" />
+  <xacro:arg name="speed_acceleration" default="10.0" />
+  <xacro:arg name="node_namespace" default="" />
+
+  <xacro:openarmx_arm_module
+    arm_type="$(arg arm_type)"
+    arm_prefix="$(arg arm_prefix)"
+    no_prefix="$(arg no_prefix)"
+    description_pkg="openarmx_arm_description"
+    connected_to="$(arg parent)"
+    create_parent_link="true"
+    xyz="$(arg xyz)"
+    rpy="$(arg rpy)"
+    joint_limits="${xacro.load_yaml('$(find openarmx_arm_description)/config/arm/openarmx/joint_limits.yaml')}"
+    inertials="${xacro.load_yaml('$(find openarmx_arm_description)/config/arm/openarmx/inertials.yaml')}"
+    kinematics="${xacro.load_yaml('$(find openarmx_arm_description)/config/arm/openarmx/kinematics.yaml')}"
+    kinematics_link="${xacro.load_yaml('$(find openarmx_arm_description)/config/arm/openarmx/kinematics_link.yaml')}"
+    kinematics_offset="${xacro.load_yaml('$(find openarmx_arm_description)/config/arm/openarmx/kinematics_offset.yaml')}" />
+
+  <xacro:if value="$(arg ros2_control)">
+    <xacro:openarmx_arm_only_ros2_control
+      arm_type="$(arg arm_type)"
+      arm_prefix="$(arg arm_prefix)"
+      can_interface="$(arg can_interface)"
+      use_fake_hardware="$(arg use_fake_hardware)"
+      fake_sensor_commands="$(arg fake_sensor_commands)"
+      hardware_plugin="$(arg hardware_plugin)"
+      can_fd="$(arg can_fd)"
+      control_mode="$(arg control_mode)"
+      csp_speed_limit="$(arg csp_speed_limit)"
+      speed_mode_limit="$(arg speed_mode_limit)"
+      speed_velocity_law="$(arg speed_velocity_law)"
+      speed_kout="$(arg speed_kout)"
+      speed_acceleration="$(arg speed_acceleration)"
+      node_namespace="$(arg node_namespace)" />
+  </xacro:if>
+
+</robot>

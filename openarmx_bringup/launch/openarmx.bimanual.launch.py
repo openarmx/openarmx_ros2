@@ -1,6 +1,6 @@
 # Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
 #
-# Copyright (c) 2026 Chengdu Changshu Robot Co., Ltd.
+# Copyright (c) 2026 Tianjin Oribot Intelligent Robot Co., Ltd.
 # https://www.openarmx.com
 #
 # This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike
@@ -12,204 +12,31 @@
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 
 import os
-import xacro
 
 from ament_index_python.packages import get_package_share_directory
-
-from launch import LaunchDescription, LaunchContext
-from launch.actions import DeclareLaunchArgument, RegisterEventHandler, TimerAction, OpaqueFunction, GroupAction
-from launch.conditions import IfCondition
-from launch.event_handlers import OnProcessExit
-from launch.substitutions import (
-    LaunchConfiguration,
-    PathJoinSubstitution,
-)
-from launch_ros.actions import Node
-from launch_ros.substitutions import FindPackageShare
-
-
-def namespace_from_context(context, arm_prefix):
-    arm_prefix_str = context.perform_substitution(arm_prefix)
-    if arm_prefix_str:
-        return arm_prefix_str.strip('/')
-    return None
-
-
-def generate_robot_description(context: LaunchContext, description_package, description_file,
-                               arm_type, use_fake_hardware, can_fd, right_can_interface, left_can_interface, control_mode, arm_prefix):
-    """Generate robot description using xacro processing."""
-
-    description_package_str = context.perform_substitution(description_package)
-    description_file_str = context.perform_substitution(description_file)
-    arm_type_str = context.perform_substitution(arm_type)
-    use_fake_hardware_str = context.perform_substitution(use_fake_hardware)
-    can_fd_str = context.perform_substitution(can_fd)
-    right_can_interface_str = context.perform_substitution(right_can_interface)
-    left_can_interface_str = context.perform_substitution(left_can_interface)
-    control_mode_str = context.perform_substitution(control_mode)
-    arm_prefix_str = context.perform_substitution(arm_prefix)
-    node_namespace_str = arm_prefix_str.strip('/')
-
-    xacro_path = os.path.join(
-        get_package_share_directory(description_package_str),
-        "urdf", "robot", description_file_str
-    )
-
-    # Process xacro with required arguments
-    robot_description = xacro.process_file(
-        xacro_path,
-        mappings={
-            "arm_type": arm_type_str,
-            "bimanual": "true",
-            "use_fake_hardware": use_fake_hardware_str,
-            "ros2_control": "true",
-            "can_fd": can_fd_str,
-            "right_can_interface": right_can_interface_str,
-            "left_can_interface": left_can_interface_str,
-            "control_mode": control_mode_str,
-            "node_namespace": node_namespace_str,
-        }
-    ).toprettyxml(indent="  ")
-
-    return robot_description
-
-
-def robot_nodes_spawner(context: LaunchContext, description_package, description_file,
-                        arm_type, use_fake_hardware, controllers_file, can_fd, right_can_interface, left_can_interface, arm_prefix, control_mode):
-    """Spawn both robot state publisher and control nodes with shared robot description."""
-    namespace = namespace_from_context(context, arm_prefix)
-
-    robot_description = generate_robot_description(
-        context, description_package, description_file, arm_type, use_fake_hardware, can_fd, right_can_interface, left_can_interface, control_mode, arm_prefix,
-    )
-
-    controllers_file_str = context.perform_substitution(controllers_file)
-    robot_description_param = {"robot_description": robot_description}
-
-    if namespace:
-        controllers_file_str = controllers_file_str.replace(
-            "openarmx_v10_bimanual_controllers.yaml", "openarmx_v10_bimanual_controllers_namespaced.yaml"
-        )
-
-    robot_state_pub_node = Node(
-        package="robot_state_publisher",
-        executable="robot_state_publisher",
-        name="robot_state_publisher",
-        output="screen",
-        namespace=namespace,
-        parameters=[robot_description_param],
-    )
-
-    control_node = Node(
-        package="controller_manager",
-        executable="ros2_control_node",
-        output="both",
-        namespace=namespace,
-        parameters=[robot_description_param, controllers_file_str],
-    )
-
-    return [robot_state_pub_node, control_node]
-
-
-def controller_spawner(context: LaunchContext, robot_controller, arm_prefix):
-    """Spawn controller based on robot_controller argument."""
-    namespace = namespace_from_context(context, arm_prefix)
-
-    controller_manager_ref = f"/{namespace}/controller_manager" if namespace else "/controller_manager"
-
-    robot_controller_str = context.perform_substitution(robot_controller)
-
-    if robot_controller_str == "forward_position_controller":
-        robot_controller_left = "left_forward_position_controller"
-        robot_controller_right = "right_forward_position_controller"
-    elif robot_controller_str == "joint_trajectory_controller":
-        robot_controller_left = "left_joint_trajectory_controller"
-        robot_controller_right = "right_joint_trajectory_controller"
-    else:
-        raise ValueError(f"Unknown robot_controller: {robot_controller_str}")
-
-    robot_controller_spawner = Node(
-        package="controller_manager",
-        executable="spawner",
-        namespace=namespace,
-        arguments=[robot_controller_left,
-                   robot_controller_right, "-c", controller_manager_ref],
-    )
-
-    return [robot_controller_spawner]
-
-
-def effort_controller_spawner(context: LaunchContext, arm_prefix):
-    """Spawn effort controllers for gravity compensation feedforward."""
-    namespace = namespace_from_context(context, arm_prefix)
-    controller_manager_ref = (
-        f"/{namespace}/controller_manager" if namespace else "/controller_manager"
-    )
-    return [Node(
-        package="controller_manager",
-        executable="spawner",
-        namespace=namespace,
-        arguments=[
-            "left_forward_effort_controller",
-            "right_forward_effort_controller",
-            "-c", controller_manager_ref,
-        ],
-    )]
-
-
-def gravity_comp_node_launcher(context: LaunchContext, description_package,
-                                description_file, arm_type, use_fake_hardware,
-                                can_fd, right_can_interface, left_can_interface,
-                                control_mode, arm_prefix):
-    """Write URDF to /tmp and launch gravity_comp_node."""
-    namespace = namespace_from_context(context, arm_prefix)
-
-    robot_description = generate_robot_description(
-        context, description_package, description_file, arm_type,
-        use_fake_hardware, can_fd, right_can_interface, left_can_interface,
-        control_mode, arm_prefix,
-    )
-
-    # Write URDF to a temp file so gravity_comp_node can load it via KDL
-    urdf_path = "/tmp/v10_bimanual_gravity.urdf"
-    with open(urdf_path, "w") as f:
-        f.write(robot_description)
-
-    return [Node(
-        package="openarmx_gravity_comp",
-        executable="gravity_comp_node",
-        name="gravity_comp_node",
-        namespace=namespace,
-        output="screen",
-        parameters=[{
-            "urdf_path": urdf_path,
-            "g_scale": 1.05,
-            "enable_left": True,
-            "enable_right": True,
-            "verbose": False,
-        }],
-    )]
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
 
 
 def generate_launch_description():
-    """Generate launch description for OpenArmX bimanual configuration."""
-
-    # Declare launch arguments
+    """Start the platform FPC/JTC stack with internal MIT dynamics."""
     declared_arguments = [
         DeclareLaunchArgument(
             "description_package",
-            default_value="openarmx_description",
+            default_value="openarmx_integrated_description",
             description="Description package with robot URDF/xacro files.",
         ),
         DeclareLaunchArgument(
             "description_file",
-            default_value="v10.urdf.xacro",
+            default_value="openarmx.urdf.xacro",
             description="URDF/XACRO description file with the robot.",
         ),
         DeclareLaunchArgument(
             "arm_type",
-            default_value="v10",
-            description="Type of arm (e.g., v10).",
+            default_value="openarmx",
+            description="Arm selector (e.g., openarmx).",
         ),
         DeclareLaunchArgument(
             "use_fake_hardware",
@@ -217,9 +44,26 @@ def generate_launch_description():
             description="Use fake hardware instead of real hardware.",
         ),
         DeclareLaunchArgument(
+            "fake_sensor_commands",
+            default_value="false",
+            description="Mirror command interfaces into sensor state interfaces for fake hardware.",
+        ),
+        DeclareLaunchArgument(
+            "hand",
+            default_value="true",
+            description="是否包含夹爪关节和夹爪电机（false 只启动 7 个手臂关节）",
+        ),
+        DeclareLaunchArgument(
+            "gripper_controller_mode",
+            default_value="topic",
+            choices=["topic", "action"],
+            description="J8 独立控制后端：topic 用于连续遥操作，action 用于任务式夹持",
+        ),
+        DeclareLaunchArgument(
             "robot_controller",
             default_value="joint_trajectory_controller",
             choices=["forward_position_controller",
+                     "forward_velocity_controller",
                      "joint_trajectory_controller"],
             description="Robot controller to start.",
         ),
@@ -245,8 +89,13 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             "controllers_file",
-            default_value="openarmx_v10_bimanual_controllers.yaml",
-            description="Controllers file(s) to use. Can be a single file or comma-separated list of files.",
+            default_value="openarmx_bimanual_controllers.yaml",
+            description="Base controllers YAML file under runtime_config_package/config/controllers.",
+        ),
+        DeclareLaunchArgument(
+            "controller_override_file",
+            default_value="",
+            description="Optional additional controller-manager YAML file, such as MIT candidate parameters.",
         ),
         DeclareLaunchArgument(
             "can_fd",
@@ -256,152 +105,77 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "control_mode",
             default_value="mit",
-            choices=["mit", "csp"],
-            description="Low-level control mode for motors: 'mit' motion-control or 'csp' position mode.",
+            choices=["mit", "csp", "speed"],
+            description="Low-level arm motor mode: MIT, CSP position, or Speed velocity; J8 remains MIT position controlled in Speed mode.",
         ),
         DeclareLaunchArgument(
+            "csp_speed_limit",
+            default_value="0.5",
+            description="CSP motor-side speed limit in rad/s; passed to the hardware plugin.",
+        ),
+        DeclareLaunchArgument("speed_mode_limit", default_value="0.5",
+            description="Motor-side velocity command cap in rad/s."),
+        DeclareLaunchArgument("speed_velocity_law", default_value="0",
+            description="Speed law: 0=Kout*position error, 1=dq_ref+Kout*error, 2=dq_ref."),
+        DeclareLaunchArgument("speed_kout", default_value="20.0",
+            description="Outer speed feedback gain Kout in s^-1."),
+        DeclareLaunchArgument("speed_acceleration", default_value="10.0",
+            description="Motor-side Speed acceleration acc_rad in rad/s^2."),
+        DeclareLaunchArgument(
             "enable_forward_effort",
-            default_value="false",
-            description="Enable gravity compensation feedforward (effort controllers + gravity_comp_node).",
+            default_value="true",
+            description="Enable internal RNEA feedforward in MIT FPC.",
+        ),
+        DeclareLaunchArgument(
+            "launch_rviz",
+            default_value="true",
+            description="Start the package's default bimanual RViz. Set false when using the Cartesian panel RViz config.",
         ),
     ]
-
-    # Initialize launch configurations
-    description_package = LaunchConfiguration("description_package")
-    description_file = LaunchConfiguration("description_file")
-    arm_type = LaunchConfiguration("arm_type")
-    use_fake_hardware = LaunchConfiguration("use_fake_hardware")
-    robot_controller = LaunchConfiguration("robot_controller")
-    runtime_config_package = LaunchConfiguration("runtime_config_package")
-    controllers_file = LaunchConfiguration("controllers_file")
-    rightcan_interface = LaunchConfiguration("right_can_interface")
-    left_can_interface = LaunchConfiguration("left_can_interface")
-    arm_prefix = LaunchConfiguration("arm_prefix")
-    can_fd = LaunchConfiguration("can_fd")
-    control_mode = LaunchConfiguration("control_mode")
-    enable_forward_effort = LaunchConfiguration("enable_forward_effort")
-
-    controllers_file = PathJoinSubstitution(
-        [FindPackageShare(runtime_config_package), "config",
-         "v10_controllers", controllers_file]
-    )
-
-    robot_nodes_spawner_func = OpaqueFunction(
-        function=robot_nodes_spawner,
-        args=[description_package, description_file, arm_type,
-              use_fake_hardware, controllers_file, can_fd, rightcan_interface, left_can_interface, arm_prefix, control_mode]
-    )
-
-    rviz_config_file = PathJoinSubstitution(
-        [FindPackageShare(description_package), "rviz",
-         "bimanual.rviz"]
-    )
-
-    # RViz node with dynamic namespace support
-    rviz_node_func = OpaqueFunction(
-        function=lambda context: [Node(
-            package="rviz2",
-            executable="rviz2",
-            name="rviz2",
-            namespace=namespace_from_context(context, arm_prefix),
-            output="log",
-            arguments=["-d", rviz_config_file],
-        )]
-    )
-
-    # Joint state broadcaster spawner
-    joint_state_broadcaster_spawner = OpaqueFunction(
-        function=lambda context: [Node(
-            package="controller_manager",
-            executable="spawner",
-            namespace=namespace_from_context(context, arm_prefix),
-            arguments=["joint_state_broadcaster",
-                       "--controller-manager",
-                       f"/{namespace_from_context(context, arm_prefix)}/controller_manager" if namespace_from_context(context, arm_prefix) else "/controller_manager"],
-        )]
-    )
-
-    # Controller spawners
-    controller_spawner_func = OpaqueFunction(
-        function=controller_spawner,
-        args=[robot_controller, arm_prefix]
-    )
-
-    def gripper_controller_spawner_func(context):
-        """只有在非forward_position_controller模式下才启动gripper_controller"""
-        robot_controller_str = context.perform_substitution(robot_controller)
-
-        # 如果是forward_position_controller，夹爪已经在手臂控制器中，不需要单独启动
-        if robot_controller_str == "forward_position_controller":
-            return []
-
-        # 其他模式（如joint_trajectory_controller）需要启动gripper_controller
-        return [Node(
-            package="controller_manager",
-            executable="spawner",
-            namespace=namespace_from_context(context, arm_prefix),
-            arguments=["left_gripper_controller",
-                       "right_gripper_controller", "-c",
-                       f"/{namespace_from_context(context, arm_prefix)}/controller_manager" if namespace_from_context(context, arm_prefix) else "/controller_manager"],
-        )]
-
-    gripper_controller_spawner = OpaqueFunction(function=gripper_controller_spawner_func)
-
-    effort_controller_spawner_func = OpaqueFunction(
-        function=effort_controller_spawner,
-        args=[arm_prefix]
-    )
-
-    gravity_comp_func = OpaqueFunction(
-        function=gravity_comp_node_launcher,
-        args=[description_package, description_file, arm_type,
-              use_fake_hardware, can_fd, rightcan_interface,
-              left_can_interface, control_mode, arm_prefix]
-    )
-
-    # Timing and sequencing
-    LAUNCH_DELAY_SECONDS = 1.0
-    delayed_joint_state_broadcaster = TimerAction(
-        period=LAUNCH_DELAY_SECONDS,
-        actions=[joint_state_broadcaster_spawner],
-    )
-
-    delayed_robot_controller = TimerAction(
-        period=LAUNCH_DELAY_SECONDS,
-        actions=[controller_spawner_func],
-    )
-    delayed_gripper_controller = TimerAction(
-        period=LAUNCH_DELAY_SECONDS,
-        actions=[gripper_controller_spawner],
-    )
-
-    delayed_effort_controller = TimerAction(
-        period=LAUNCH_DELAY_SECONDS,
-        actions=[effort_controller_spawner_func],
-    )
-
-    delayed_gravity_comp = TimerAction(
-        period=LAUNCH_DELAY_SECONDS + 1.0,
-        actions=[gravity_comp_func],
-    )
-
-    forward_effort_group = GroupAction(
-        condition=IfCondition(enable_forward_effort),
-        actions=[
-            delayed_effort_controller,
-            delayed_gravity_comp,
-        ],
-    )
-
-    return LaunchDescription(
-        declared_arguments + [
-            robot_nodes_spawner_func,
-            rviz_node_func,
-        ] +
-        [
-            delayed_joint_state_broadcaster,
-            delayed_robot_controller,
-            delayed_gripper_controller,
-            forward_effort_group,
-        ]
-    )
+    declarations = declared_arguments
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('openarmx_torque_guard_config', os.path.join(get_package_share_directory('openarmx_bringup'), 'launch/_internal/torque_guard_config.py'))
+    guard = importlib.util.module_from_spec(spec); spec.loader.exec_module(guard)
+    declarations += guard.declarations()
+    declarations += [DeclareLaunchArgument('feedforward_scale', default_value=''),
+                     DeclareLaunchArgument('left_feedforward_scale', default_value=''),
+                     DeclareLaunchArgument('right_feedforward_scale', default_value=''),
+                     DeclareLaunchArgument('gripper_control_mode', default_value='mit'),
+                     DeclareLaunchArgument('update_rate', default_value='250'),
+                     DeclareLaunchArgument('max_velocity', default_value=''),
+                     DeclareLaunchArgument('max_acceleration', default_value=''),
+                     DeclareLaunchArgument('trajectory_retime_enable', default_value='false')]
+    def dispatch(context):
+        val = lambda k: LaunchConfiguration(k).perform(context)
+        guard.is_enabled(val)
+        if val('robot_controller') not in ('forward_position_controller', 'forward_velocity_controller', 'joint_trajectory_controller'):
+            raise ValueError('Unsupported robot_controller; use platform FPC or JTC')
+        if val('robot_controller') == 'forward_velocity_controller' and val('control_mode') != 'speed':
+            raise ValueError('forward_velocity_controller requires control_mode:=speed')
+        # Package-owned old YAML paths are aliases; custom YAML is explicit.
+        config_name = val('controllers_file')
+        known = {'openarmx_bimanual_controllers.yaml','openarmx_bimanual_controllers_namespaced.yaml',
+                 'openarmx_v10_bimanual_controllers.yaml','openarmx_v10_bimanual_controllers_namespaced.yaml',
+                 'openarmx_bimanual_controllers_gripper_forward.yaml'}
+        config_file = ''
+        if config_name not in known or val('runtime_config_package') != 'openarmx_bringup':
+            config_file = config_name if os.path.isabs(config_name) else os.path.join(
+                get_package_share_directory(val('runtime_config_package')), 'config/controllers', config_name)
+        override = val('controller_override_file')
+        if override:
+            if config_file: raise ValueError('Use one custom config/override file with the compatibility launch')
+            config_file = override
+        args = {k:val(k) for k in ('use_fake_hardware','hand','control_mode','left_can_interface',
+            'right_can_interface','description_package','description_file','arm_type','can_fd','launch_rviz',
+            'enable_forward_effort','feedforward_scale','left_feedforward_scale','right_feedforward_scale',
+            'gripper_control_mode','update_rate','csp_speed_limit','fake_sensor_commands',
+            'speed_acceleration','speed_kout','max_velocity','max_acceleration','trajectory_retime_enable')}
+        args.update({k:val(k) for k in guard.DEFAULT_ARGS})
+        args.update(execution='trajectory' if val('robot_controller') == 'joint_trajectory_controller' else 'forward',
+                    gripper_control=val('gripper_controller_mode'), namespace=val('arm_prefix'),
+                    speed_limit=val('speed_mode_limit'), config_file=config_file)
+        if val('robot_controller') == 'forward_velocity_controller':
+            args['forward_controller_name'] = 'forward_velocity_controller'
+        path=os.path.join(get_package_share_directory('openarmx_bringup'),'launch/openarmx.control_v2.launch.py')
+        return [IncludeLaunchDescription(PythonLaunchDescriptionSource(path), launch_arguments=args.items())]
+    return LaunchDescription(declarations+[OpaqueFunction(function=dispatch)])

@@ -3,7 +3,7 @@
 <!--
    Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
 
-   Copyright (c) 2026 Chengdu Changshu Robot Co., Ltd.
+   Copyright (c) 2026 Tianjin Oribot Intelligent Robot Co., Ltd.
    https://www.openarmx.com
 
    This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike
@@ -23,9 +23,20 @@
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
-  <exec_depend>openarmx_bringup</exec_depend>
-  <exec_depend>openarmx_description</exec_depend>
+  <exec_depend>openarmx_interfaces</exec_depend>
+  <exec_depend>openarmx_can</exec_depend>
+  <exec_depend>openarmx_control_core</exec_depend>
   <exec_depend>openarmx_hardware</exec_depend>
+  <exec_depend>openarmx_forward_controller</exec_depend>
+  <exec_depend>openarmx_cartesian_controller</exec_depend>
+  <exec_depend>openarmx_torque_guard</exec_depend>
+  <exec_depend>openarmx_controller_mux</exec_depend>
+  <exec_depend>openarmx_cartesian_trajectory_controller</exec_depend>
+  <exec_depend>openarmx_arm_description</exec_depend>
+  <exec_depend>openarmx_gripper_description</exec_depend>
+  <exec_depend>openarmx_integrated_description</exec_depend>
+  <exec_depend>openarmx_bringup</exec_depend>
+  <exec_depend>openarmx_bimanual_moveit_config</exec_depend>
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
 

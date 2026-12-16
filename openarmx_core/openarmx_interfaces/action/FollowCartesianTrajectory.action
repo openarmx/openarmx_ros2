@@ -1,0 +1,22 @@
+string arm
+string base_frame
+string tool_frame
+trajectory_msgs/MultiDOFJointTrajectory trajectory
+float64 position_tolerance
+float64 orientation_tolerance
+float64 goal_time_tolerance
+bool allow_partial_execution
+---
+int32 error_code
+string message
+uint32 completed_points
+geometry_msgs/Pose final_pose
+---
+uint32 current_point
+uint32 total_points
+float64 progress
+geometry_msgs/Pose desired_pose
+geometry_msgs/Pose actual_pose
+float64 position_error
+float64 orientation_error
+string state

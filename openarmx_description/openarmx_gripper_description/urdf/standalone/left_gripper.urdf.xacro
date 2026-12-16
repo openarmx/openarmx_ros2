@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Standalone Left Gripper URDF (Joint 8 / finger_joint1 ONLY).
+  Zero arm links/joints. Ready for independent bench testing, RViz preview, or end-effector swap.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="openarmx_left_gripper">
+
+  <xacro:include filename="$(find openarmx_gripper_description)/urdf/modules/gripper_macro.xacro" />
+  <xacro:include filename="$(find openarmx_gripper_description)/urdf/ros2_control/gripper.ros2_control.xacro" />
+
+  <xacro:arg name="arm_type" default="openarmx" />
+  <xacro:arg name="arm_prefix" default="left_" />
+  <xacro:arg name="ee_type" default="openarmx_hand" />
+  <xacro:arg name="parent" default="world" />
+  <xacro:arg name="xyz_ee" default="0 0 0.0565" />
+  <xacro:arg name="rpy_ee" default="0 0 0" />
+  <xacro:arg name="tcp_xyz" default="0 0 0.08" />
+  <xacro:arg name="tcp_rpy" default="0 0 0" />
+
+  <xacro:arg name="ros2_control" default="false" />
+  <xacro:arg name="transport" default="standalone_can" />
+  <xacro:arg name="can_interface" default="can1" />
+  <xacro:arg name="motor_id" default="8" />
+  <xacro:arg name="can_fd" default="false" />
+  <xacro:arg name="bus_divider" default="5" />
+  <xacro:arg name="control_mode" default="mit" />
+  <xacro:arg name="csp_speed_limit" default="1.0" />
+  <xacro:arg name="use_fake_hardware" default="false" />
+  <xacro:arg name="fake_sensor_commands" default="false" />
+  <xacro:arg name="hardware_plugin" default="openarmx_hardware/GripperHardware" />
+  <xacro:arg name="node_namespace" default="" />
+
+  <xacro:openarmx_gripper_module
+    connected_to="$(arg parent)"
+    create_parent_link="true"
+    arm_type="$(arg arm_type)"
+    arm_prefix="$(arg arm_prefix)"
+    ee_type="$(arg ee_type)"
+    ee_kinematics_link="${xacro.load_yaml('$(find openarmx_gripper_description)/config/hand/openarmx_hand/kinematics_link.yaml')}"
+    ee_inertials="${xacro.load_yaml('$(find openarmx_gripper_description)/config/hand/openarmx_hand/inertials.yaml')}"
+    xyz_ee="$(arg xyz_ee)"
+    rpy_ee="$(arg rpy_ee)"
+    tcp_xyz="$(arg tcp_xyz)"
+    tcp_rpy="$(arg tcp_rpy)"
+    description_pkg="openarmx_gripper_description" />
+
+  <xacro:if value="$(arg ros2_control)">
+    <xacro:openarmx_gripper_ros2_control
+      arm_prefix="$(arg arm_prefix)"
+      transport="$(arg transport)"
+      can_interface="$(arg can_interface)"
+      motor_id="$(arg motor_id)"
+      can_fd="$(arg can_fd)"
+      bus_divider="$(arg bus_divider)"
+      control_mode="$(arg control_mode)"
+      csp_speed_limit="$(arg csp_speed_limit)"
+      use_fake_hardware="$(arg use_fake_hardware)"
+      fake_sensor_commands="$(arg fake_sensor_commands)"
+      hardware_plugin="$(arg hardware_plugin)"
+      node_namespace="$(arg node_namespace)" />
+  </xacro:if>
+
+</robot>

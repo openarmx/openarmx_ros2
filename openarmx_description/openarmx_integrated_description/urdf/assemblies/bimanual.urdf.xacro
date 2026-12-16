@@ -1,0 +1,239 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Modular Bimanual Assembly URDF (Pure Composition — Zero Duplicated Geometry).
+  Composes:
+    - Body module           (openarmx_body_module)
+    - Left arm module       (openarmx_arm_module, J1-J7, optional)
+    - Right arm module      (openarmx_arm_module, J1-J7, optional)
+    - Left end-effector     (openarmx_gripper_module, J8, optional & swappable)
+    - Right end-effector    (openarmx_gripper_module, J8, optional & swappable)
+  Each arm and each end-effector declares its own independent <ros2_control> block.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="openarmx_bimanual">
+
+  <xacro:include filename="$(find openarmx_integrated_description)/urdf/modules/body_macro.xacro" />
+  <xacro:include filename="$(find openarmx_arm_description)/urdf/modules/arm_macro.xacro" />
+  <xacro:include filename="$(find openarmx_gripper_description)/urdf/modules/gripper_macro.xacro" />
+  <xacro:include filename="$(find openarmx_arm_description)/urdf/ros2_control/arm.ros2_control.xacro" />
+  <xacro:include filename="$(find openarmx_gripper_description)/urdf/ros2_control/gripper.ros2_control.xacro" />
+
+  <!-- Assembly selection toggles -->
+  <xacro:arg name="enable_left_arm" default="true" />
+  <xacro:arg name="enable_right_arm" default="true" />
+  <xacro:arg name="left_ee_type" default="openarmx_hand" />
+  <xacro:arg name="right_ee_type" default="openarmx_hand" />
+
+  <!-- Base / body mount -->
+  <xacro:arg name="arm_type" default="openarmx" />
+  <xacro:arg name="body_type" default="openarmx" />
+  <xacro:arg name="parent" default="world" />
+  <xacro:arg name="create_parent_link" default="true" />
+  <xacro:arg name="xyz" default="0 0 0" />
+  <xacro:arg name="rpy" default="0 0 0" />
+  <xacro:arg name="left_arm_base_xyz" default="0.0 0.031 0.735" />
+  <xacro:arg name="left_arm_base_rpy" default="-1.5708 0 0" />
+  <xacro:arg name="right_arm_base_xyz" default="0.0 -0.031 0.735" />
+  <xacro:arg name="right_arm_base_rpy" default="1.5708 0 0" />
+
+  <!-- End-effector mounting offsets -->
+  <xacro:arg name="xyz_ee" default="0 0 0.115" />
+  <xacro:arg name="rpy_ee" default="0 0 0" />
+  <xacro:arg name="tcp_xyz" default="0 0 0.08" />
+  <xacro:arg name="tcp_rpy" default="0 0 0" />
+
+  <!-- Independent ros2_control parameters per module -->
+  <xacro:arg name="ros2_control" default="false" />
+  <xacro:arg name="use_fake_hardware" default="false" />
+  <xacro:arg name="fake_sensor_commands" default="false" />
+  <xacro:arg name="can_fd" default="false" />
+  <xacro:arg name="node_namespace" default="" />
+
+  <xacro:arg name="left_can_interface" default="can1" />
+  <xacro:arg name="right_can_interface" default="can0" />
+  <xacro:arg name="left_control_mode" default="mit" />
+  <xacro:arg name="right_control_mode" default="mit" />
+  <xacro:arg name="gripper_control_mode" default="mit" />
+  <xacro:arg name="left_gripper_control_mode" default="" />
+  <xacro:arg name="right_gripper_control_mode" default="" />
+  <xacro:arg name="gripper_csp_speed_limit" default="1.0" />
+  <xacro:arg name="lower_body_slot" default="none" />
+  <xacro:arg name="csp_speed_limit" default="0.5" />
+  <xacro:arg name="speed_mode_limit" default="0.5" />
+  <xacro:arg name="speed_velocity_law" default="0" />
+  <xacro:arg name="speed_kout" default="20.0" />
+  <xacro:arg name="speed_acceleration" default="10.0" />
+
+  <xacro:arg name="left_gripper_transport" default="shared_can" />
+  <xacro:arg name="right_gripper_transport" default="shared_can" />
+  <xacro:arg name="left_gripper_can_interface" default="$(arg left_can_interface)" />
+  <xacro:arg name="right_gripper_can_interface" default="$(arg right_can_interface)" />
+  <xacro:arg name="gripper_bus_divider" default="5" />
+  <xacro:arg name="left_gripper_bus_divider" default="$(arg gripper_bus_divider)" />
+  <xacro:arg name="right_gripper_bus_divider" default="$(arg gripper_bus_divider)" />
+
+  <!-- Hard invariant: J8 gripper mode defaults strictly to 'mit' and NEVER inherits arm control_mode. -->
+  <xacro:property name="resolved_global_gripper_mode" value="${'csp' if '$(arg gripper_control_mode)'.lower() == 'csp' else 'mit'}" />
+  <xacro:property name="resolved_left_gripper_mode" value="${'csp' if ('$(arg left_gripper_control_mode)'.lower() == 'csp' or ('$(arg left_gripper_control_mode)' == '' and resolved_global_gripper_mode == 'csp')) else 'mit'}" />
+  <xacro:property name="resolved_right_gripper_mode" value="${'csp' if ('$(arg right_gripper_control_mode)'.lower() == 'csp' or ('$(arg right_gripper_control_mode)' == '' and resolved_global_gripper_mode == 'csp')) else 'mit'}" />
+  <xacro:property name="use_humanoid_slot" value="${'$(arg lower_body_slot)'.lower() == 'humanoid_stub'}" />
+  <xacro:property name="resolved_body_parent" value="${'pelvis_upper_mount' if use_humanoid_slot else '$(arg parent)'}" />
+  <xacro:property name="resolved_body_create_parent" value="${'false' if use_humanoid_slot else '$(arg create_parent_link)'}" />
+
+  <xacro:property name="arm_joint_limits" value="${xacro.load_yaml('$(find openarmx_arm_description)/config/arm/openarmx/joint_limits.yaml')}" />
+  <xacro:property name="arm_inertials" value="${xacro.load_yaml('$(find openarmx_arm_description)/config/arm/openarmx/inertials.yaml')}" />
+  <xacro:property name="arm_kinematics" value="${xacro.load_yaml('$(find openarmx_arm_description)/config/arm/openarmx/kinematics.yaml')}" />
+  <xacro:property name="arm_kinematics_link" value="${xacro.load_yaml('$(find openarmx_arm_description)/config/arm/openarmx/kinematics_link.yaml')}" />
+  <xacro:property name="arm_kinematics_offset" value="${xacro.load_yaml('$(find openarmx_arm_description)/config/arm/openarmx/kinematics_offset.yaml')}" />
+  <xacro:property name="ee_kinematics_link" value="${xacro.load_yaml('$(find openarmx_gripper_description)/config/hand/openarmx_hand/kinematics_link.yaml')}" />
+  <xacro:property name="ee_inertials" value="${xacro.load_yaml('$(find openarmx_gripper_description)/config/hand/openarmx_hand/inertials.yaml')}" />
+
+  <!-- 1. Body / Torso -->
+  <xacro:if value="${use_humanoid_slot}">
+    <link name="pelvis_upper_mount" />
+  </xacro:if>
+  <xacro:openarmx_body_module
+    body_type="$(arg body_type)"
+    description_pkg="openarmx_integrated_description"
+    connected_to="${resolved_body_parent}"
+    create_parent_link="${resolved_body_create_parent}"
+    xyz="$(arg xyz)"
+    rpy="$(arg rpy)"
+    left_mount_xyz="$(arg left_arm_base_xyz)"
+    left_mount_rpy="$(arg left_arm_base_rpy)"
+    right_mount_xyz="$(arg right_arm_base_xyz)"
+    right_mount_rpy="$(arg right_arm_base_rpy)"
+    inertials="${xacro.load_yaml('$(find openarmx_integrated_description)/config/body/openarmx/inertials.yaml')}"
+    kinematics="${xacro.load_yaml('$(find openarmx_integrated_description)/config/body/openarmx/kinematics.yaml')}"
+    kinematics_link="${xacro.load_yaml('$(find openarmx_integrated_description)/config/body/openarmx/kinematics.yaml')}" />
+
+  <!-- 2. Left Arm (Pure 1..7) + Optional Independent Left End-Effector -->
+  <xacro:if value="$(arg enable_left_arm)">
+    <xacro:openarmx_arm_module
+      arm_type="$(arg arm_type)"
+      arm_prefix="left_"
+      no_prefix="false"
+      description_pkg="openarmx_arm_description"
+      connected_to="openarmx_body_link0"
+      create_parent_link="false"
+      xyz="$(arg left_arm_base_xyz)"
+      rpy="$(arg left_arm_base_rpy)"
+      joint_limits="${arm_joint_limits}"
+      inertials="${arm_inertials}"
+      kinematics="${arm_kinematics}"
+      kinematics_link="${arm_kinematics_link}"
+      kinematics_offset="${arm_kinematics_offset}" />
+
+    <xacro:if value="$(arg ros2_control)">
+      <xacro:openarmx_arm_only_ros2_control
+        arm_type="$(arg arm_type)"
+        arm_prefix="left_"
+        can_interface="$(arg left_can_interface)"
+        use_fake_hardware="$(arg use_fake_hardware)"
+        fake_sensor_commands="$(arg fake_sensor_commands)"
+        can_fd="$(arg can_fd)"
+        control_mode="$(arg left_control_mode)"
+        csp_speed_limit="$(arg csp_speed_limit)"
+        speed_mode_limit="$(arg speed_mode_limit)"
+        speed_velocity_law="$(arg speed_velocity_law)"
+        speed_kout="$(arg speed_kout)"
+        speed_acceleration="$(arg speed_acceleration)"
+        node_namespace="$(arg node_namespace)" />
+    </xacro:if>
+
+    <xacro:if value="${'$(arg left_ee_type)' == 'openarmx_hand'}">
+      <xacro:openarmx_gripper_module
+        connected_to="openarmx_left_link7"
+        create_parent_link="false"
+        arm_type="$(arg arm_type)"
+        arm_prefix="left_"
+        ee_type="openarmx_hand"
+        ee_kinematics_link="${ee_kinematics_link}"
+        ee_inertials="${ee_inertials}"
+        xyz_ee="$(arg xyz_ee)"
+        rpy_ee="$(arg rpy_ee)"
+        tcp_xyz="$(arg tcp_xyz)"
+        tcp_rpy="$(arg tcp_rpy)"
+        description_pkg="openarmx_gripper_description" />
+
+      <xacro:if value="$(arg ros2_control)">
+        <xacro:openarmx_gripper_ros2_control
+          arm_prefix="left_"
+          transport="$(arg left_gripper_transport)"
+          can_interface="$(arg left_gripper_can_interface)"
+          can_fd="$(arg can_fd)"
+          bus_divider="$(arg left_gripper_bus_divider)"
+          control_mode="${resolved_left_gripper_mode}"
+          csp_speed_limit="$(arg gripper_csp_speed_limit)"
+          use_fake_hardware="$(arg use_fake_hardware)"
+          fake_sensor_commands="$(arg fake_sensor_commands)"
+          node_namespace="$(arg node_namespace)" />
+      </xacro:if>
+    </xacro:if>
+  </xacro:if>
+
+  <!-- 3. Right Arm (Pure 1..7) + Optional Independent Right End-Effector -->
+  <xacro:if value="$(arg enable_right_arm)">
+    <xacro:openarmx_arm_module
+      arm_type="$(arg arm_type)"
+      arm_prefix="right_"
+      no_prefix="false"
+      description_pkg="openarmx_arm_description"
+      connected_to="openarmx_body_link0"
+      create_parent_link="false"
+      xyz="$(arg right_arm_base_xyz)"
+      rpy="$(arg right_arm_base_rpy)"
+      joint_limits="${arm_joint_limits}"
+      inertials="${arm_inertials}"
+      kinematics="${arm_kinematics}"
+      kinematics_link="${arm_kinematics_link}"
+      kinematics_offset="${arm_kinematics_offset}" />
+
+    <xacro:if value="$(arg ros2_control)">
+      <xacro:openarmx_arm_only_ros2_control
+        arm_type="$(arg arm_type)"
+        arm_prefix="right_"
+        can_interface="$(arg right_can_interface)"
+        use_fake_hardware="$(arg use_fake_hardware)"
+        fake_sensor_commands="$(arg fake_sensor_commands)"
+        can_fd="$(arg can_fd)"
+        control_mode="$(arg right_control_mode)"
+        csp_speed_limit="$(arg csp_speed_limit)"
+        speed_mode_limit="$(arg speed_mode_limit)"
+        speed_velocity_law="$(arg speed_velocity_law)"
+        speed_kout="$(arg speed_kout)"
+        speed_acceleration="$(arg speed_acceleration)"
+        node_namespace="$(arg node_namespace)" />
+    </xacro:if>
+
+    <xacro:if value="${'$(arg right_ee_type)' == 'openarmx_hand'}">
+      <xacro:openarmx_gripper_module
+        connected_to="openarmx_right_link7"
+        create_parent_link="false"
+        arm_type="$(arg arm_type)"
+        arm_prefix="right_"
+        ee_type="openarmx_hand"
+        ee_kinematics_link="${ee_kinematics_link}"
+        ee_inertials="${ee_inertials}"
+        xyz_ee="$(arg xyz_ee)"
+        rpy_ee="$(arg rpy_ee)"
+        tcp_xyz="$(arg tcp_xyz)"
+        tcp_rpy="$(arg tcp_rpy)"
+        description_pkg="openarmx_gripper_description" />
+
+      <xacro:if value="$(arg ros2_control)">
+        <xacro:openarmx_gripper_ros2_control
+          arm_prefix="right_"
+          transport="$(arg right_gripper_transport)"
+          can_interface="$(arg right_gripper_can_interface)"
+          can_fd="$(arg can_fd)"
+          bus_divider="$(arg right_gripper_bus_divider)"
+          control_mode="${resolved_right_gripper_mode}"
+          csp_speed_limit="$(arg gripper_csp_speed_limit)"
+          use_fake_hardware="$(arg use_fake_hardware)"
+          fake_sensor_commands="$(arg fake_sensor_commands)"
+          node_namespace="$(arg node_namespace)" />
+      </xacro:if>
+    </xacro:if>
+  </xacro:if>
+
+</robot>

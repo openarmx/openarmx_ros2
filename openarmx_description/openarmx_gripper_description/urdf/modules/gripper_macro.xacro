@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Atomic End-Effector Module: OpenArmX 2-Finger Gripper (Joint 8 / finger_joint1).
+  Completely independent from the 7-DOF arm; attaches to any mounting frame via connected_to.
+  Owns gripper geometry, finger joints, hand_tcp, gripper_back_center, and gripper_front_center.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:include filename="$(find openarmx_gripper_description)/urdf/modules/_parts/openarmx_hand_macro.xacro" />
+
+  <xacro:macro name="openarmx_gripper_module"
+    params="connected_to:='world'
+            create_parent_link:=false
+            arm_type:='openarmx'
+            arm_prefix:=''
+            ee_type:='openarmx_hand'
+            ee_inertials
+            ee_kinematics_link
+            xyz_ee:='0 0 0.115'
+            rpy_ee:='0 0 0'
+            tcp_xyz:='0 0 0.08'
+            tcp_rpy:='0 0 0'
+            description_pkg:='openarmx_gripper_description'">
+
+    <xacro:property name="ee_prefix" value="${'' if arm_type == '' else 'openarmx_' + arm_prefix}" />
+
+    <xacro:if value="${create_parent_link and connected_to != ''}">
+      <link name="${connected_to}" />
+    </xacro:if>
+
+    <!-- Gripper base + Motor 8 cylinder (J8 actuator owned by gripper module, decoupled from arm link7) -->
+    <link name="${ee_prefix}hand">
+      <visual name="${ee_prefix}hand_visual">
+        <xacro:openarmx-ee-kinematics-link config="${ee_kinematics_link}" name="hand" />
+        <geometry>
+          <mesh filename="package://${description_pkg}/meshes/ee/${ee_type}/visual/hand.dae" scale="0.001 0.001 0.001" />
+        </geometry>
+      </visual>
+      <visual name="${ee_prefix}motor8_visual">
+        <origin xyz="0 0 0" rpy="0 0 0" />
+        <geometry>
+          <mesh filename="package://${description_pkg}/meshes/ee/${ee_type}/visual/motor8.dae" scale="1.0 1.0 1.0" />
+        </geometry>
+      </visual>
+      <collision name="${ee_prefix}hand_collision">
+        <xacro:openarmx-ee-kinematics-link config="${ee_kinematics_link}" name="hand" />
+        <geometry>
+          <mesh filename="package://${description_pkg}/meshes/ee/${ee_type}/collision/hand.stl" scale="0.001 0.001 0.001" />
+        </geometry>
+      </collision>
+      <collision name="${ee_prefix}motor8_collision">
+        <origin xyz="0 0 0" rpy="0 0 0" />
+        <geometry>
+          <mesh filename="package://${description_pkg}/meshes/ee/${ee_type}/collision/motor8.stl" scale="1.0 1.0 1.0" />
+        </geometry>
+      </collision>
+      <xacro:ee-inertials name="hand" />
+    </link>
+
+    <xacro:unless value="${connected_to == ''}">
+      <joint name="${arm_prefix}openarmx_hand_joint" type="fixed">
+        <parent link="${connected_to}" />
+        <child link="${ee_prefix}hand" />
+        <origin xyz="${xyz_ee}" rpy="${rpy_ee}" />
+      </joint>
+    </xacro:unless>
+
+    <!-- Standard gripper TCP frame -->
+    <link name="${ee_prefix}hand_tcp" />
+    <joint name="${ee_prefix}hand_tcp_joint" type="fixed">
+      <origin xyz="${tcp_xyz}" rpy="${tcp_rpy}" />
+      <parent link="${ee_prefix}hand" />
+      <child link="${ee_prefix}hand_tcp" />
+    </joint>
+
+    <!-- Gripper-owned grasp reference frames (equivalent to -0.14/-0.20 m along link7_pico Z when xyz_ee=0 0 0.115) -->
+    <link name="${ee_prefix}gripper_back_center" />
+    <joint name="${ee_prefix}gripper_back_center_joint" type="fixed">
+      <origin rpy="0 3.1416 4.7124" xyz="0 0 0.025" />
+      <parent link="${ee_prefix}hand" />
+      <child link="${ee_prefix}gripper_back_center" />
+    </joint>
+
+    <link name="${ee_prefix}gripper_front_center" />
+    <joint name="${ee_prefix}gripper_front_center_joint" type="fixed">
+      <origin rpy="0 3.1416 4.7124" xyz="0 0 0.085" />
+      <parent link="${ee_prefix}hand" />
+      <child link="${ee_prefix}gripper_front_center" />
+    </joint>
+
+    <link name="${ee_prefix}left_finger">
+      <visual name="${ee_prefix}left_finger_visual">
+        <xacro:openarmx-ee-kinematics-link config="${ee_kinematics_link}" name="left_finger" />
+        <geometry>
+          <mesh filename="package://${description_pkg}/meshes/ee/${ee_type}/visual/finger.dae" scale="0.001 0.001 0.001" />
+        </geometry>
+      </visual>
+      <collision name="${ee_prefix}left_finger_collision">
+        <xacro:openarmx-ee-kinematics-link config="${ee_kinematics_link}" name="left_finger" />
+        <geometry>
+          <mesh filename="package://${description_pkg}/meshes/ee/${ee_type}/collision/finger.stl" scale="0.001 0.001 0.001" />
+        </geometry>
+      </collision>
+      <xacro:ee-inertials name="left_finger" />
+    </link>
+
+    <link name="${ee_prefix}right_finger">
+      <visual name="${ee_prefix}right_finger_visual">
+        <xacro:openarmx-ee-kinematics-link config="${ee_kinematics_link}" name="right_finger" />
+        <geometry>
+          <mesh filename="package://${description_pkg}/meshes/ee/${ee_type}/visual/finger.dae" scale="0.001 -0.001 0.001" />
+        </geometry>
+      </visual>
+      <collision name="${ee_prefix}right_finger_collision">
+        <xacro:openarmx-ee-kinematics-link config="${ee_kinematics_link}" name="right_finger" />
+        <geometry>
+          <mesh filename="package://${description_pkg}/meshes/ee/${ee_type}/collision/finger.stl" scale="0.001 -0.001 0.001" />
+        </geometry>
+      </collision>
+      <xacro:ee-inertials name="right_finger" />
+    </link>
+
+    <joint name="${ee_prefix}finger_joint1" type="prismatic">
+      <parent link="${ee_prefix}hand" />
+      <child link="${ee_prefix}right_finger" />
+      <origin xyz="0 -0.006 0.015" rpy="0 0 0" />
+      <axis xyz="0 -1 0" />
+      <limit effort="333" lower="0.0" upper="0.044" velocity="10.0" />
+    </joint>
+
+    <joint name="${ee_prefix}finger_joint2" type="prismatic">
+      <parent link="${ee_prefix}hand" />
+      <child link="${ee_prefix}left_finger" />
+      <origin xyz="0 0.006 0.015" rpy="0 0 0" />
+      <axis xyz="0 1 0" />
+      <limit effort="333" lower="0.0" upper="0.044" velocity="10.0" />
+      <mimic joint="${ee_prefix}finger_joint1" />
+    </joint>
+
+  </xacro:macro>
+</robot>

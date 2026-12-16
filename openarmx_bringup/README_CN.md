@@ -1,268 +1,166 @@
-# OpenArmX Bringup
+# openarmx_bringup
 
-[English](README.md) | [中文](#概述)
+[English](README.md) | 简体中文
+
+**版本**：`V6.1`
+
+> **技术详解**：关于四合一统一架构原理、分阶段安全激活流程、全量启动参数表、模块化单臂/单夹爪启动、ROS 2 话题/Action/服务接口清单、脚本工具与 API 调用示例，请查阅 **[REFERENCE_CN.md](REFERENCE_CN.md)**（[English Reference](REFERENCE.md)）。
+
+## 包简介
+
+`openarmx_bringup` 是 OpenArmX 单臂与双臂机器人的**核心启动编排与控制器配置包**。
+
+核心功能：
+- **标准四合一统一控制栈**（`openarmx.control_v2.launch.py`，默认 `execution:=unified`）：基于 `openarmx_controller_mux` 实现**关节实时直控（Joint RT）**、**250 Hz 笛卡尔实时控制（Cartesian RT）**、**关节轨迹（JTC）**与**笛卡尔轨迹（CTC）**四通道并存与无扰自动切换。
+- 同时支持**仿真（`GenericSystem` 虚拟硬件）**与**真机（SocketCAN 物理硬件）**，覆盖 `MIT`、`CSP`、`Speed` 三种电机控制模式（支持左右臂混用模式及夹爪独立 `MIT`/`CSP` 模式）。
+- 提供可组合模块化启动（`launch/assemblies/bimanual.launch.py`、`launch/modules/{left,right}_{arm,gripper}.launch.py`）、笛卡尔/VR 快捷入口（`openarmx.cartesian.launch.py`、`openarmx.cartesian_vr.launch.py`）以及 MoveIt 兼容入口（`openarmx.bimanual.launch.py`）。
 
 ---
 
-### 概述
+## 启动方式
 
-本包为 OpenArmX 双臂机器人系统提供启动配置。包含启动文件和控制器配置，支持使用 ros2_control 以多种控制模式和硬件接口启动机器人。
-
-### 功能特性
-
-- 双臂 7 自由度配置（left_arm 和 right_arm）
-- 双夹爪控制（8 自由度模式，集成夹爪）
-- 支持仿真模式（虚拟硬件）和真实硬件模式
-- 支持 CAN 2.0 和 CAN-FD 通信
-- 支持 MIT（运控）和 CSP（位置）控制模式
-- 多种控制器类型：轨迹控制器和前向位置控制器
-- 支持命名空间，适用于多机器人配置
-- RViz 可视化
-
-### 包结构
-
-```
-openarmx_bringup/
-├── config/
-│   └── v10_controllers/
-│       ├── openarmx_v10_bimanual_controllers.yaml          # 主双臂控制器配置
-│       ├── openarmx_v10_bimanual_controllers_namespaced.yaml # 带命名空间的控制器配置
-│       └── openarmx_v10_controllers.yaml                   # 单臂控制器配置
-├── launch/
-│   └── openarmx.bimanual.launch.py    # 主双臂启动文件
-├── rviz/
-│   └── bimanual.rviz                 # RViz 配置
-├── GRIPPER_CONTROL_GUIDE.md          # 夹爪控制详细文档
-├── CMakeLists.txt
-├── package.xml
-├── README.md
-└── README_CN.md
-```
-
-### 依赖项
-
-- ROS 2 Humble
-- ros2_control
-- controller_manager
-- joint_state_broadcaster
-- joint_trajectory_controller
-- forward_command_controller（可选，安装命令：`sudo apt-get install ros-humble-forward-command-controller`）
-- openarmx_description
-- openarmx_hardware
-
-### 安装
-
-1. 确保工作空间已配置所有 OpenArmX 包
-2. 编译本包：
+先编译并加载 ROS 2 Humble 工作区：
 
 ```bash
+source /opt/ros/humble/setup.bash
 colcon build --packages-select openarmx_bringup
 source install/setup.bash
 ```
 
-### 使用方法
+### 一、仿真启动（虚拟硬件，无需连接实体机械臂）
 
-#### 单机器人启动（默认配置）
+#### 默认四合一统一仿真（MIT，双臂 + 夹爪 + RViz）
 
 ```bash
-ros2 launch openarmx_bringup openarmx.bimanual.launch.py
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=true control_mode:=mit execution:=unified
 ```
 
-#### 单机器人启动（MIT 控制模式，推荐用于遥操作）
+#### CSP 或 Speed 模式仿真
 
 ```bash
-ros2 launch openarmx_bringup openarmx.bimanual.launch.py control_mode:=mit
+# CSP 四合一统一仿真（支持关节实时、笛卡尔实时、JTC、CTC）
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=true control_mode:=csp execution:=unified
+
+# Speed 四合一统一仿真（支持关节实时与笛卡尔实时速度控制）
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=true control_mode:=speed execution:=unified
 ```
 
-#### 双机器人配置
-
-**主动臂：**
-```bash
-ros2 launch openarmx_bringup openarmx.bimanual.launch.py \
-    right_can_interface:=can0 \
-    left_can_interface:=can1 \
-    control_mode:=mit
-```
-
-**从动臂：**
-```bash
-ros2 launch openarmx_bringup openarmx.bimanual.launch.py \
-    right_can_interface:=can2 \
-    left_can_interface:=can3 \
-    control_mode:=mit
-```
-
-#### 仿真模式（无需真实硬件）
+#### 独立单臂或单夹爪仿真
 
 ```bash
-ros2 launch openarmx_bringup openarmx.bimanual.launch.py \
-    use_fake_hardware:=true
-```
-
-### 启动参数
-
-#### 核心参数
-
-| 参数 | 类型 | 默认值 | 可选值 | 说明 |
-|------|------|--------|--------|------|
-| `robot_controller` | string | `joint_trajectory_controller` | `joint_trajectory_controller`, `forward_position_controller` | 机器人控制器类型 |
-| `control_mode` | string | `mit` | `mit`, `csp` | 底层电机控制模式 |
-| `use_fake_hardware` | bool | `false` | `true`, `false` | 启用仿真硬件 |
-
-#### `robot_controller` 详解
-
-**1. `joint_trajectory_controller`（默认，推荐用于运动规划）**
-- 支持平滑的轨迹插值
-- 适用场景：MoveIt 运动规划、预定义轨迹执行
-- 接口类型：Action (`control_msgs/action/FollowJointTrajectory`)
-- 启动的控制器：
-  - `left_joint_trajectory_controller`
-  - `right_joint_trajectory_controller`
-  - `left_gripper_controller`
-  - `right_gripper_controller`
-
-**2. `forward_position_controller`（推荐用于遥操作）**
-- 直接位置命令控制器，实时响应快
-- 适用场景：遥操作、示教、实时控制
-- 接口类型：Topic (`std_msgs/msg/Float64MultiArray`)
-- 启动的控制器：
-  - `left_forward_position_controller`（包含夹爪作为第 8 个关节）
-  - `right_forward_position_controller`（包含夹爪作为第 8 个关节）
-
-#### `control_mode` 详解
-
-| 模式 | 说明 | 适用场景 | 特点 |
-|------|------|----------|------|
-| `mit` | MIT 运控模式 | 力控、柔顺控制、遥操作 | 支持力矩控制、低阻抗、可拖动示教 |
-| `csp` | CSP 位置模式 | 高精度位置控制 | 高刚度、精确定位 |
-
-**注意**：修改系统刚性可通过调整 `openarmx_hardware/include/openarmx_hardware/v10_simple_hardware.hpp` 中的 KP/KD 参数。
-
-#### 硬件接口参数
-
-| 参数 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `right_can_interface` | string | `can0` | 右臂 CAN 接口 |
-| `left_can_interface` | string | `can1` | 左臂 CAN 接口 |
-| `can_fd` | string | `false` | 启用 CAN-FD (true) 或使用经典 CAN (false) |
-
-**常见 CAN 接口配置：**
-- 单机器人：`can0`（右臂），`can1`（左臂）
-- 双机器人主动端：`can0`（右臂），`can1`（左臂）
-- 双机器人从动端：`can2`（右臂），`can3`（左臂）
-
-#### 高级参数
-
-| 参数 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `description_package` | string | `openarmx_description` | URDF/xacro 文件所在的包 |
-| `description_file` | string | `v10.urdf.xacro` | 机器人描述文件名 |
-| `arm_type` | string | `v10` | 机器人手臂类型 |
-| `runtime_config_package` | string | `openarmx_bringup` | 控制器配置文件所在的包 |
-| `controllers_file` | string | `openarmx_v10_bimanual_controllers.yaml` | 控制器配置文件名 |
-| `arm_prefix` | string | `` (空) | 话题命名空间前缀 |
-
-### 控制器说明
-
-#### 自动启动的控制器
-
-无论选择哪种 `robot_controller`，以下控制器始终会启动：
-
-1. **joint_state_broadcaster**：发布关节状态
-2. **夹爪控制器**（使用 `joint_trajectory_controller` 时）：
-   - `left_gripper_controller`
-   - `right_gripper_controller`
-3. **手臂控制器**（根据 `robot_controller` 参数选择）
-
-#### 查看活动控制器
-
-```bash
-sudo apt-get install ros-humble-ros2controlcli
-ros2 control list_controllers
-```
-
-### 话题和接口
-
-#### 关节状态广播
-
-- `/joint_states` - 所有关节的状态
-
-#### 轨迹控制器模式
-
-- `/left_joint_trajectory_controller/follow_joint_trajectory`（Action）
-- `/right_joint_trajectory_controller/follow_joint_trajectory`（Action）
-- `/left_gripper_controller/gripper_cmd`（Action）
-- `/right_gripper_controller/gripper_cmd`（Action）
-
-#### 前向位置控制器模式
-
-- `/left_forward_position_controller/commands`（Topic：`std_msgs/msg/Float64MultiArray`）
-- `/right_forward_position_controller/commands`（Topic：`std_msgs/msg/Float64MultiArray`）
-
-### 夹爪控制
-
-关于夹爪控制的详细信息，包括：
-- GripperActionController 与 ForwardCommandController 对比
-- 遥操作配置
-- Python 和 C++ 代码示例
-
-请参阅 [GRIPPER_CONTROL_GUIDE_CN.md](GRIPPER_CONTROL_GUIDE_CN.md)。
-
-### 使用示例
-
-#### 示例 1：使用轨迹控制器启动（MoveIt）
-
-```bash
-ros2 launch openarmx_bringup openarmx.bimanual.launch.py \
-    robot_controller:=joint_trajectory_controller \
-    control_mode:=mit
-```
-
-#### 示例 2：使用位置控制器启动（遥操作从动端）
-
-```bash
-ros2 launch openarmx_bringup openarmx.bimanual.launch.py \
-    robot_controller:=forward_position_controller \
-    control_mode:=mit \
-    right_can_interface:=can2 \
-    left_can_interface:=can3
-```
-
-#### 示例 3：使用 CSP 位置模式
-
-```bash
-ros2 launch openarmx_bringup openarmx.bimanual.launch.py \
-    control_mode:=csp
-```
-
-#### 示例 4：发送位置命令（前向位置控制器）
-
-```bash
-# 向左臂发送位置（7 个关节 + 1 个夹爪）
-ros2 topic pub /left_forward_position_controller/commands \
-    std_msgs/msg/Float64MultiArray \
-    "data: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.02]" --once
+ros2 launch openarmx_bringup launch/modules/left_arm.launch.py use_fake_hardware:=true
+ros2 launch openarmx_bringup launch/modules/left_gripper.launch.py use_fake_hardware:=true
 ```
 
 ---
 
+### 二、真机启动（实体 SocketCAN 硬件）
+
+#### 启动前准备
+
+配置 CAN 2.0 总线（1 Mbps；默认左臂 = `can1`，右臂 = `can0`）：
+
+```bash
+sudo ip link set can0 down 2>/dev/null || true
+sudo ip link set can1 down 2>/dev/null || true
+sudo ip link set can0 up type can bitrate 1000000
+sudo ip link set can1 up type can bitrate 1000000
+```
+
+#### 双臂四合一真机启动（推荐）
+
+```bash
+# MIT 四合一统一架构（RNEA 重力前馈 + 250 Hz 笛卡尔实时 + MIT 关节/笛卡尔轨迹）
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=false control_mode:=mit execution:=unified \
+  left_can_interface:=can1 right_can_interface:=can0 can_fd:=false
+
+# CSP 四合一统一架构
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=false control_mode:=csp execution:=unified \
+  left_can_interface:=can1 right_can_interface:=can0 can_fd:=false
+
+# Speed 四合一统一架构
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=false control_mode:=speed execution:=unified \
+  left_can_interface:=can1 right_can_interface:=can0 can_fd:=false
+```
+
+#### 单臂真机或双臂混模启动
+
+```bash
+# 仅启动右臂（can0）
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=false arm_selection:=right right_can_interface:=can0 \
+  control_mode:=mit execution:=unified can_fd:=false
+
+# 双臂混模（左臂 MIT + 右臂 CSP）
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=false left_control_mode:=mit right_control_mode:=csp \
+  execution:=unified can_fd:=false
+```
+
+#### 单通道独立模式（不需要四合一调度时）
+
+```bash
+# 独立 250 Hz 笛卡尔实时控制器（支持 mit / csp / speed）
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=false control_mode:=mit execution:=cartesian_rt \
+  cartesian_response_mode:=fast can_fd:=false
+
+# 独立 CSP 笛卡尔轨迹控制器快捷入口
+ros2 launch openarmx_bringup openarmx.cartesian.launch.py
+```
+
+---
+
+## 常用启动参数（`openarmx.control_v2.launch.py`）
+
+| 参数名 | 默认值 | 可选值与说明 |
+| --- | --- | --- |
+| `use_fake_hardware` | `true` | `true`（仿真） \| `false`（真机 CAN 硬件） |
+| `arm_selection` | `both` | `both` \| `left` \| `right` |
+| `control_mode` | `mit` | `mit` \| `csp` \| `speed`（可用 `left_control_mode` / `right_control_mode` 单侧覆写） |
+| `execution` | `unified` | `unified`（四合一） \| `forward` \| `trajectory` \| `cartesian`（仅 CSP） \| `cartesian_rt` |
+| `hand` | `true` | 是否启用夹爪（`true` \| `false`）；可用 `left_ee_type` / `right_ee_type` 单侧覆写（`openarmx_hand` \| `none`） |
+| `left_can_interface` / `right_can_interface` | `can1` / `can0` | SocketCAN 网卡名 |
+| `can_fd` | `false` | `false` 为 CAN 2.0（1 Mbps），`true` 为 CAN-FD |
+| `update_rate` | `250` | `ros2_control` 控制循环频率（Hz） |
+| `gripper_control_mode` | `mit` | J8 夹爪独立模式（`mit` \| `csp`；不受机械臂 `control_mode` 影响） |
+| `gripper_control` | `auto` | `auto`（默认走轻量 `topic` 控制器 + `legacy_gripper_relay` Action 桥接） \| `topic` \| `action` |
+| `cartesian_solver` | `qp` | 250 Hz 笛卡尔实时求解器：`dls` \| `qp` \| `fd` |
+| `cartesian_response_mode` | `precision` | 笛卡尔实时响应预设：`precision` \| `fast` |
+| `cartesian_validation_mode` | `''`（继承 YAML `strict`） | 笛卡尔轨迹校验策略（MIT 与 CSP 统一生效）：`strict` \| `best_effort` |
+| `launch_rviz` | `true` | 是否启动 RViz（`openarmx_integrated_description/rviz/bimanual.rviz`） |
+| `namespace` | `''` | 可选 ROS 2 命名空间（多机部署） |
+| `torque_guard_enable` | `false` | 是否开启可选过载扭矩保护（支持 `mit`/`csp`，详见 `torque_guard_*`） |
+
+---
+
+## 核心配置文件一览
+
+| 路径 | 作用 |
+| --- | --- |
+| `config/controllers/modules/{left,right}_arm_controllers.yaml` | **运行时唯一配置源**：单臂全部控制器参数（FPC、Cartesian RT、JTC、CTC、MIT 默认增益、RNEA/整形器、`validation_mode`） |
+| `config/controllers/modules/{left,right}_gripper_controllers.yaml` | 单侧夹爪控制器配置（`ForwardCommandController` + `GripperActionController`） |
+| `config/controllers/openarmx_control_v2.yaml` | 供外部工具参考的合并兼容配置快照 |
+| `config/controllers/torque_guard.yaml` | 扭矩保护峰值力矩与停机保持参数（仅配置期生效） |
+| `rviz/bimanual.rviz` | 双臂 RViz 界面配置 |
+
+---
+
+## 更多文档
+
+- **[技术详解与接口文档 (中文)](REFERENCE_CN.md)** | **[Detailed Technical Reference (EN)](REFERENCE.md)** —— 四合一架构原理、分阶段激活、夹爪桥接方案、全量启动参数、全部 launch 与工具脚本、ROS 2 接口表、API 示例与测试命令。
+- [OpenArmX Bimanual MoveIt 配置](../openarmx_bimanual_moveit_config/README_CN.md)
+- [OpenArmX ROS 2 仓库总览](../README_CN.md)
+
 ## 许可证
 
-本作品采用知识共享 署名-非商业性使用-相同方式共享 4.0 国际许可协议 (CC BY-NC-SA 4.0) 进行许可。
-
-版权所有 (c) 2026 成都长数机器人有限公司 (Chengdu Changshu Robot Co., Ltd.)
-
-详情请参阅 [LICENSE_CN.md](LICENSE) 文件或访问：http://creativecommons.org/licenses/by-nc-sa/4.0/
-
-## 作者
-
-- **Zhang Li** (张力)
-- 公司: Chengdu Changshu Robot Co., Ltd. (成都长数机器人有限公司)
-- 网站: https://openarmx.com/
-
-## 版本
-
-**当前版本**：1.0.0
+采用 [CC BY-NC-SA 4.0](LICENSE) 许可协议。Copyright (c) 2026 成都长数机器人有限公司 (Chengdu Changshu Robotics Co., Ltd.)。
 
 ---
 
@@ -275,6 +173,7 @@ ros2 topic pub /left_forward_position_controller/commands \
 |---------|------|
 | 📧 邮箱 | openarmrobot@gmail.com |
 | 📱 电话/微信 | +86-17746530375 |
-| 🌐 官网 | <https://openarmx.com/> |
-| 📍 地址 | 天津经济技术开发区西区新业八街11号华诚机械厂 |
+| 🌐 官网 | https://openarmx.com/ |
+| 🌐 文档 | http://docs.openarmx.com/ |
+| 📍 地址 | 天津市西青区・稻潮机器人体验基地（明日之城）・天津市人形机器人中心 |
 | 👤 联系人 | 王先生 |

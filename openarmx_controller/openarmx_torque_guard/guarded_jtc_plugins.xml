@@ -1,0 +1,7 @@
+<library path="openarmx_guarded_jtc">
+  <class name="openarmx_torque_guard/GuardedJointTrajectoryController"
+         type="openarmx_torque_guard::GuardedJointTrajectoryController"
+         base_class_type="controller_interface::ControllerInterface">
+    <description>Official JTC with bounded internal action result retention.</description>
+  </class>
+</library>

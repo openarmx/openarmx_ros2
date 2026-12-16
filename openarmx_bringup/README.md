@@ -1,279 +1,179 @@
-# OpenArmX Bringup
+# openarmx_bringup
 
-[English](#overview) | [中文](README_CN.md)
+English | [简体中文](README_CN.md)
+
+**Version**: `V6.1`
+
+> **Detailed Reference**: For 4-in-1 unified architecture principles, staged hardware activation, complete launch parameter tables, modular/single-arm launches, ROS 2 topic/action/service maps, and API examples, see **[REFERENCE.md](REFERENCE.md)** ([中文详解](REFERENCE_CN.md)).
+
+## Overview
+
+`openarmx_bringup` is the **runtime launch and controller configuration package** for OpenArmX single-arm and bimanual robots.
+
+It provides:
+- **Canonical 4-in-1 unified control stack** (`openarmx.control_v2.launch.py`, default `execution:=unified`) supporting **Joint RT**, **250 Hz Cartesian RT**, **Joint Trajectory**, and **Cartesian Trajectory** simultaneously via `openarmx_controller_mux` with bumpless handoff.
+- Full support for **Simulation (`GenericSystem` fake hardware)** and **Real Robot (SocketCAN hardware)** across `MIT`, `CSP`, and `Speed` modes (including per-arm mixed modes and orthogonal gripper `MIT`/`CSP` control).
+- Composable modular launches (`launch/assemblies/bimanual.launch.py`, `launch/modules/{left,right}_{arm,gripper}.launch.py`), convenience Cartesian/VR wrappers (`openarmx.cartesian.launch.py`, `openarmx.cartesian_vr.launch.py`), and legacy MoveIt compatibility (`openarmx.bimanual.launch.py`).
 
 ---
 
-### Overview
+## Launch Methods
 
-This package provides the bringup configuration for OpenArmX bimanual robot system. It includes launch files and controller configurations for starting the robot with various control modes and hardware interfaces using ros2_control.
-
-### Features
-
-- Dual 7-DOF arm configuration (left_arm and right_arm)
-- Gripper control for both arms (8-DOF mode with integrated gripper)
-- Support for both simulation (fake hardware) and real hardware modes
-- CAN 2.0 and CAN-FD communication support
-- MIT (motion control) and CSP (position) control mode support
-- Multiple controller types: Joint Trajectory Controller and Forward Position Controller
-- Namespace support for multi-robot setups
-- RViz visualization
-
-### Package Structure
-
-```
-openarmx_bringup/
-├── config/
-│   └── v10_controllers/
-│       ├── openarmx_v10_bimanual_controllers.yaml          # Main bimanual controller config
-│       ├── openarmx_v10_bimanual_controllers_namespaced.yaml # Namespaced controller config
-│       └── openarmx_v10_controllers.yaml                   # Single arm controller config
-├── launch/
-│   └── openarmx.bimanual.launch.py    # Main bimanual launch file
-├── rviz/
-│   └── bimanual.rviz                 # RViz configuration
-├── GRIPPER_CONTROL_GUIDE.md          # Detailed gripper control documentation
-├── CMakeLists.txt
-├── package.xml
-├── README.md
-└── README_CN.md
-```
-
-### Dependencies
-
-- ROS 2 Humble
-- ros2_control
-- controller_manager
-- joint_state_broadcaster
-- joint_trajectory_controller
-- forward_command_controller (optional, install via: `sudo apt-get install ros-humble-forward-command-controller`)
-- openarmx_description
-- openarmx_hardware
-
-### Installation
-
-1. Ensure your workspace is set up with all OpenArmX packages
-2. Build the package:
+First build and source your ROS 2 Humble workspace:
 
 ```bash
+source /opt/ros/humble/setup.bash
 colcon build --packages-select openarmx_bringup
 source install/setup.bash
 ```
 
-### Usage
+### 1. Simulation (Fake Hardware — No Physical Robot Required)
 
-#### Single Robot Launch (Default Configuration)
+#### Default 4-in-1 unified simulation (MIT, both arms + grippers, RViz)
 
 ```bash
-ros2 launch openarmx_bringup openarmx.bimanual.launch.py
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=true control_mode:=mit execution:=unified
 ```
 
-#### Single Robot Launch (MIT Control Mode, Recommended for Teleoperation)
+#### Simulation in CSP or Speed mode
 
 ```bash
-ros2 launch openarmx_bringup openarmx.bimanual.launch.py control_mode:=mit
+# CSP 4-in-1 unified (supports Joint RT, Cartesian RT, JTC, and CTC)
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=true control_mode:=csp execution:=unified
+
+# Speed 4-in-1 unified (supports Joint RT and Cartesian RT velocity control)
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=true control_mode:=speed execution:=unified
 ```
 
-#### Dual Robot Setup
-
-**Leader Robot:**
-```bash
-ros2 launch openarmx_bringup openarmx.bimanual.launch.py \
-    right_can_interface:=can0 \
-    left_can_interface:=can1 \
-    control_mode:=mit
-```
-
-**Follower Robot:**
-```bash
-ros2 launch openarmx_bringup openarmx.bimanual.launch.py \
-    right_can_interface:=can2 \
-    left_can_interface:=can3 \
-    control_mode:=mit
-```
-
-#### Simulation Mode (No Hardware Required)
+#### Standalone single-arm or single-gripper simulation
 
 ```bash
-ros2 launch openarmx_bringup openarmx.bimanual.launch.py \
-    use_fake_hardware:=true
-```
-
-### Launch Parameters
-
-#### Core Parameters
-
-| Parameter | Type | Default | Options | Description |
-|-----------|------|---------|---------|-------------|
-| `robot_controller` | string | `joint_trajectory_controller` | `joint_trajectory_controller`, `forward_position_controller` | Robot controller type |
-| `control_mode` | string | `mit` | `mit`, `csp` | Low-level motor control mode |
-| `use_fake_hardware` | bool | `false` | `true`, `false` | Enable simulation hardware |
-
-#### `robot_controller` Options
-
-**1. `joint_trajectory_controller` (Default, Recommended for Motion Planning)**
-- Supports smooth trajectory interpolation
-- Use cases: MoveIt motion planning, pre-defined trajectory execution
-- Interface: Action (`control_msgs/action/FollowJointTrajectory`)
-- Spawned controllers:
-  - `left_joint_trajectory_controller`
-  - `right_joint_trajectory_controller`
-  - `left_gripper_controller`
-  - `right_gripper_controller`
-
-**2. `forward_position_controller` (Recommended for Teleoperation)**
-- Direct position command controller with real-time response
-- Use cases: Teleoperation, teaching, real-time control
-- Interface: Topic (`std_msgs/msg/Float64MultiArray`)
-- Spawned controllers:
-  - `left_forward_position_controller` (includes gripper as 8th joint)
-  - `right_forward_position_controller` (includes gripper as 8th joint)
-
-#### `control_mode` Options
-
-| Mode | Description | Use Cases | Characteristics |
-|------|-------------|-----------|-----------------|
-| `mit` | MIT Motion Control | Force control, compliant control, teleoperation | Supports torque control, low impedance, drag teaching |
-| `csp` | Cyclic Synchronous Position | High-precision position control | High stiffness, precise positioning |
-
-**Note**: System stiffness can be adjusted by modifying KP/KD parameters in `openarmx_hardware/include/openarmx_hardware/v10_simple_hardware.hpp`.
-
-#### Hardware Interface Parameters
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `right_can_interface` | string | `can0` | CAN interface for right arm |
-| `left_can_interface` | string | `can1` | CAN interface for left arm |
-| `can_fd` | string | `false` | Enable CAN-FD (true) or classic CAN (false) |
-
-**Common CAN Interface Configurations:**
-- Single robot: `can0` (right arm), `can1` (left arm)
-- Dual robot leader: `can0` (right arm), `can1` (left arm)
-- Dual robot follower: `can2` (right arm), `can3` (left arm)
-
-#### Advanced Parameters
-
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `description_package` | string | `openarmx_description` | Package containing URDF/xacro files |
-| `description_file` | string | `v10.urdf.xacro` | Robot description filename |
-| `arm_type` | string | `v10` | Robot arm type |
-| `runtime_config_package` | string | `openarmx_bringup` | Package containing controller config |
-| `controllers_file` | string | `openarmx_v10_bimanual_controllers.yaml` | Controller configuration filename |
-| `arm_prefix` | string | `` (empty) | Topic namespace prefix |
-
-### Controllers
-
-#### Auto-started Controllers
-
-Regardless of `robot_controller` selection, these controllers always start:
-
-1. **joint_state_broadcaster**: Publishes joint states
-2. **Gripper controllers** (when using `joint_trajectory_controller`):
-   - `left_gripper_controller`
-   - `right_gripper_controller`
-3. **Arm controllers** (based on `robot_controller` parameter)
-
-#### View Active Controllers
-
-```bash
-sudo apt-get install ros-humble-ros2controlcli
-ros2 control list_controllers
-```
-
-### Topics and Interfaces
-
-#### Joint State Broadcasting
-
-- `/joint_states` - Joint states for all joints
-
-#### Joint Trajectory Controller Mode
-
-- `/left_joint_trajectory_controller/follow_joint_trajectory` (Action)
-- `/right_joint_trajectory_controller/follow_joint_trajectory` (Action)
-- `/left_gripper_controller/gripper_cmd` (Action)
-- `/right_gripper_controller/gripper_cmd` (Action)
-
-#### Forward Position Controller Mode
-
-- `/left_forward_position_controller/commands` (Topic: `std_msgs/msg/Float64MultiArray`)
-- `/right_forward_position_controller/commands` (Topic: `std_msgs/msg/Float64MultiArray`)
-
-### Gripper Control
-
-For detailed gripper control information including:
-- GripperActionController vs ForwardCommandController comparison
-- Teleoperation configuration
-- Python and C++ code examples
-
-Please refer to [GRIPPER_CONTROL_GUIDE.md](GRIPPER_CONTROL_GUIDE.md).
-
-### Usage Examples
-
-#### Example 1: Launch with Trajectory Controller (MoveIt)
-
-```bash
-ros2 launch openarmx_bringup openarmx.bimanual.launch.py \
-    robot_controller:=joint_trajectory_controller \
-    control_mode:=mit
-```
-
-#### Example 2: Launch with Position Controller (Teleoperation Follower)
-
-```bash
-ros2 launch openarmx_bringup openarmx.bimanual.launch.py \
-    robot_controller:=forward_position_controller \
-    control_mode:=mit \
-    right_can_interface:=can2 \
-    left_can_interface:=can3
-```
-
-#### Example 3: Launch with CSP Position Mode
-
-```bash
-ros2 launch openarmx_bringup openarmx.bimanual.launch.py \
-    control_mode:=csp
-```
-
-#### Example 4: Send Position Commands (Forward Position Controller)
-
-```bash
-# Send position to left arm (7 joints + 1 gripper)
-ros2 topic pub /left_forward_position_controller/commands \
-    std_msgs/msg/Float64MultiArray \
-    "data: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.02]" --once
+ros2 launch openarmx_bringup launch/modules/left_arm.launch.py use_fake_hardware:=true
+ros2 launch openarmx_bringup launch/modules/left_gripper.launch.py use_fake_hardware:=true
 ```
 
 ---
 
+### 2. Real Robot (Physical SocketCAN Hardware)
+
+#### Prerequisites
+
+Bring up CAN 2.0 interfaces at 1 Mbps (default mapping: left arm = `can1`, right arm = `can0`):
+
+```bash
+sudo ip link set can0 down 2>/dev/null || true
+sudo ip link set can1 down 2>/dev/null || true
+sudo ip link set can0 up type can bitrate 1000000
+sudo ip link set can1 up type can bitrate 1000000
+```
+
+#### Bimanual 4-in-1 unified real robot (Recommended)
+
+```bash
+# MIT 4-in-1 unified (RNEA gravity feedforward + 250 Hz Cartesian RT + MIT JTC/CTC)
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=false control_mode:=mit execution:=unified \
+  left_can_interface:=can1 right_can_interface:=can0 can_fd:=false
+
+# CSP 4-in-1 unified
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=false control_mode:=csp execution:=unified \
+  left_can_interface:=can1 right_can_interface:=can0 can_fd:=false
+
+# Speed 4-in-1 unified
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=false control_mode:=speed execution:=unified \
+  left_can_interface:=can1 right_can_interface:=can0 can_fd:=false
+```
+
+#### Single-arm real robot or mixed-mode bimanual
+
+```bash
+# Right arm only on can0
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=false arm_selection:=right right_can_interface:=can0 \
+  control_mode:=mit execution:=unified can_fd:=false
+
+# Mixed-mode bimanual (left=MIT, right=CSP)
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=false left_control_mode:=mit right_control_mode:=csp \
+  execution:=unified can_fd:=false
+```
+
+#### Single-channel modes (when 4-in-1 mux is not needed)
+
+```bash
+# Standalone Cartesian RT controller (supports mit / csp / speed)
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=false control_mode:=mit execution:=cartesian_rt \
+  cartesian_response_mode:=fast can_fd:=false
+
+# Standalone CSP Cartesian Trajectory Controller (convenience wrapper)
+ros2 launch openarmx_bringup openarmx.cartesian.launch.py
+```
+
+---
+
+## Key Launch Parameters (`openarmx.control_v2.launch.py`)
+
+| Parameter | Default | Options / Notes |
+| --- | --- | --- |
+| `use_fake_hardware` | `true` | `true` (simulation) \| `false` (real CAN hardware) |
+| `arm_selection` | `both` | `both` \| `left` \| `right` |
+| `control_mode` | `mit` | `mit` \| `csp` \| `speed` (override per side via `left_control_mode` / `right_control_mode`) |
+| `execution` | `unified` | `unified` (4-in-1) \| `forward` \| `trajectory` \| `cartesian` (CSP only) \| `cartesian_rt` |
+| `hand` | `true` | Enable grippers (`true` \| `false`); per-side override via `left_ee_type` / `right_ee_type` (`openarmx_hand` \| `none`) |
+| `left_can_interface` / `right_can_interface` | `can1` / `can0` | SocketCAN device names |
+| `can_fd` | `false` | `false` for CAN 2.0 (1 Mbps), `true` for CAN-FD |
+| `update_rate` | `250` | `ros2_control` loop frequency (Hz) |
+| `gripper_control_mode` | `mit` | Independent J8 drive mode (`mit` \| `csp`; never altered by arm `control_mode`) |
+| `gripper_control` | `auto` | `auto` (resolves to lightweight `topic` + `legacy_gripper_relay` Action bridge) \| `topic` \| `action` |
+| `cartesian_solver` | `qp` | 250 Hz Cartesian RT solver: `dls` \| `qp` \| `fd` |
+| `cartesian_response_mode` | `precision` | Cartesian RT shaping preset: `precision` \| `fast` |
+| `cartesian_validation_mode` | `''` (YAML `strict`) | Cartesian trajectory validation policy (MIT & CSP): `strict` \| `best_effort` |
+| `launch_rviz` | `true` | Launch RViz (`openarmx_integrated_description/rviz/bimanual.rviz`) |
+| `namespace` | `''` | Optional ROS 2 namespace for multi-robot setups |
+| `torque_guard_enable` | `false` | Optional overload protection (`mit`/`csp`; see `torque_guard_*`) |
+
+---
+
+## Key Configuration Files
+
+| Path | Purpose |
+| --- | --- |
+| `config/controllers/modules/{left,right}_arm_controllers.yaml` | **Runtime single source of truth** for per-arm controllers (FPC, Cartesian RT, JTC, CTC, MIT gain defaults, RNEA/shaper params, `validation_mode`) |
+| `config/controllers/modules/{left,right}_gripper_controllers.yaml` | Per-gripper controller config (`ForwardCommandController` + `GripperActionController`) |
+| `config/controllers/openarmx_control_v2.yaml` | Merged compatibility snapshot kept in parity for external tools |
+| `config/controllers/torque_guard.yaml` | Configure-only peak torque limits & stop/hold parameters for Torque Guard |
+| `rviz/bimanual.rviz` | RViz configuration for bimanual visualization |
+
+---
+
+## Further Reading
+
+- **[Detailed Technical Reference (EN)](REFERENCE.md)** | **[技术详解与接口文档 (中文)](REFERENCE_CN.md)** — 4-in-1 unified architecture, staged activation, Plan B gripper bridge, full launch parameter tables, all launch files & scripts, ROS 2 interface map, API examples, and tests.
+- [OpenArmX Bimanual MoveIt Config](../openarmx_bimanual_moveit_config/README.md)
+- [OpenArmX ROS 2 Root Overview](../README.md)
+
 ## License
 
-This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License (CC BY-NC-SA 4.0).
-
-Copyright (c) 2026 Chengdu Changshu Robot Co., Ltd. (成都长数机器人有限公司)
-
-For more details, see the [LICENSE](LICENSE) file or visit: http://creativecommons.org/licenses/by-nc-sa/4.0/
-
-## Author
-
-- **Zhang Li** (张力)
-- Company: Chengdu Changshu Robot Co., Ltd. (成都长数机器人有限公司)
-- Website: https://openarmx.com/
-
-## Version
-
-**Current Version**: 1.0.0
+Licensed under [CC BY-NC-SA 4.0](LICENSE). Copyright (c) 2026 Chengdu Changshu Robotics Co., Ltd.
 
 ---
 
 ## 📞 Contact Us
 
-### Chengdu Changshu Robot Co., Ltd.
+### Chengdu Changshu Robotics Co., Ltd.
+**成都长数机器人有限公司**
 
-| Contact           | Information                                                                                                  |
-| ----------------- | ------------------------------------------------------------------------------------------------------------ |
-| 📧 Email          | [openarmrobot@gmail.com](mailto:openarmrobot@gmail.com)                                                      |
-| 📱 Phone / WeChat | +86-17746530375                                                                                              |
-| 🌐 Website        | [https://openarmx.com/](https://openarmx.com/)                                                               |
-| 📍 Address        | Huacheng Machinery Plant, No.11 Xinye 8th Street, West Area, Tianjin Economic-Technological Development Area |
-| 👤 Contact Person | Mr. Wang                                                                                                     |
+| Contact | Details |
+|---------|---------|
+| 📧 Email | openarmrobot@gmail.com |
+| 📱 Phone / WeChat | +86-17746530375 |
+| 🌐 Website | https://openarmx.com/ |
+| 🌐 Docs | http://docs.openarmx.com/ |
+| 📍 Address | Daochao Robotics Experience Base (Tomorrow City), Tianjin Humanoid Robot Center, Xiqing District, Tianjin, China |
+| 👤 Contact Person | Mr. Wang |

@@ -1,329 +1,74 @@
-# Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
-#
-# Copyright (c) 2026 Chengdu Changshu Robot Co., Ltd.
-# https://www.openarmx.com
-#
-# This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike
-# 4.0 International License (CC BY-NC-SA 4.0).
-# To view a copy of this license, visit:
-#
-# http://creativecommons.org/licenses/by-nc-sa/4.0/
-#
-# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
-
-
-"""
-OpenArm Bimanual MoveIt Demo - Simulation Mode
-This launch file starts the bimanual OpenArm in simulation mode without hardware dependencies.
-"""
-
+"""Original MoveIt entry point, enhanced control stack."""
 import os
-import xacro
-from ament_index_python.packages import (
-    get_package_share_directory,
-)
-from launch import LaunchDescription, LaunchContext
-from launch.actions import (
-    DeclareLaunchArgument,
-    TimerAction,
-    OpaqueFunction,
-)
-from launch.substitutions import (
-    LaunchConfiguration,
-    PathJoinSubstitution,
-)
+import math
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, OpaqueFunction, IncludeLaunchDescription, RegisterEventHandler, EmitEvent, LogInfo
+from launch.event_handlers import OnProcessExit
+from launch.events import Shutdown
 from launch_ros.actions import Node
-from launch_ros.substitutions import FindPackageShare
-from moveit_configs_utils import MoveItConfigsBuilder
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
 
+def setup(context):
+    val=lambda key:LaunchConfiguration(key).perform(context)
+    if val('robot_controller') != 'joint_trajectory_controller':
+        raise ValueError('MoveIt execution requires joint_trajectory_controller')
+    for key, maximum in (('max_velocity', 1.5), ('max_acceleration', 2.0), ('csp_speed_limit', 15.0)):
+        requested = val(key)
+        if key == 'csp_speed_limit' and not requested:
+            continue
+        number = float(requested)
+        if not math.isfinite(number) or not 0 < number <= maximum:
+            raise ValueError(key + ' must be finite in (0,' + str(maximum) + ']')
+    try:
+        rate = int(val('update_rate'))
+        if rate <= 0:
+            raise ValueError
+    except ValueError:
+        raise ValueError('update_rate must be a positive integer in Hz') from None
+    tolerance = float(val('allowed_start_tolerance'))
+    if not math.isfinite(tolerance) or not 0 < tolerance <= math.radians(5):
+        raise ValueError('allowed_start_tolerance must be finite in (0, 5 degrees] radians')
+    bringup=os.path.join(get_package_share_directory('openarmx_bringup'),'launch/openarmx.bimanual.launch.py')
+    args={key:val(key) for key in ('use_fake_hardware','control_mode','update_rate','description_package','description_file',
+          'arm_type','right_can_interface','left_can_interface','can_fd','controllers_file','runtime_config_package',
+          'enable_forward_effort','feedforward_scale','arm_prefix','csp_speed_limit','max_velocity','max_acceleration','trajectory_retime_enable','torque_guard_enable','torque_guard_config','torque_guard_trip_ratio','torque_guard_release_ratio','torque_guard_trip_duration_s','torque_guard_release_duration_s','torque_guard_scope')}
+    # Empty CSP override follows the requested planning velocity.
+    args['csp_speed_limit'] = val('csp_speed_limit') or val('max_velocity')
+    args.update(robot_controller='joint_trajectory_controller',gripper_controller_mode='action',launch_rviz='false')
+    moveit=os.path.join(get_package_share_directory('openarmx_bimanual_moveit_config'),'launch/move_group_v2.launch.py')
+    moveit_action = IncludeLaunchDescription(PythonLaunchDescriptionSource(moveit),
+        launch_arguments={'launch_rviz':val('launch_rviz'),'namespace':val('arm_prefix'),
+            'max_velocity':val('max_velocity'),'max_acceleration':val('max_acceleration'),
+            'allowed_start_tolerance':val('allowed_start_tolerance')}.items())
+    expected = '/' + '/'.join(filter(None, (val('arm_prefix').strip('/'), 'openarmx_controllers_ready')))
 
-def generate_robot_description(
-    context: LaunchContext,
-    description_package,
-    description_file,
-    arm_type,
-    use_fake_hardware,
-    can_fd,
-    control_mode,
-    right_can_interface,
-    left_can_interface,
-    arm_prefix,
-):
-    """Render Xacro and return XML string."""
-    description_package_str = context.perform_substitution(description_package)
-    description_file_str = context.perform_substitution(description_file)
-    arm_type_str = context.perform_substitution(arm_type)
-    use_fake_hardware_str = context.perform_substitution(use_fake_hardware)
-    can_fd_str = context.perform_substitution(can_fd)
-    control_mode_str = context.perform_substitution(control_mode)
-    right_can_interface_str = context.perform_substitution(right_can_interface)
-    left_can_interface_str = context.perform_substitution(left_can_interface)
-    arm_prefix_str = context.perform_substitution(arm_prefix)
+    def controller_spawner(action):
+        if not isinstance(action, Node):
+            return False
+        try:
+            return action.node_name == expected
+        except RuntimeError:
+            return False
 
-    xacro_path = os.path.join(
-        get_package_share_directory(description_package_str),
-        "urdf",
-        "robot",
-        description_file_str,
-    )
+    def start_moveit(event, context):
+        if context.is_shutdown:
+            return []
+        if event.returncode != 0:
+            reason = 'Controller activation failed; MoveIt startup cancelled'
+            return [LogInfo(msg=reason), EmitEvent(event=Shutdown(reason=reason))]
+        return [LogInfo(msg='Controllers ready; starting MoveIt'), moveit_action]
 
-    robot_description = xacro.process_file(
-        xacro_path,
-        mappings={
-            "arm_type": arm_type_str,
-            "bimanual": "true",
-            "use_fake_hardware": use_fake_hardware_str,
-            "ros2_control": "true",
-            "can_fd": can_fd_str,
-            "control_mode": control_mode_str,
-            "left_can_interface": left_can_interface_str,
-            "right_can_interface": right_can_interface_str,
-        },
-    ).toprettyxml(indent="  ")
-
-    return robot_description
-
-
-def robot_nodes_spawner(
-    context: LaunchContext,
-    description_package,
-    description_file,
-    arm_type,
-    use_fake_hardware,
-    controllers_file,
-    can_fd,
-    control_mode,
-    right_can_interface,
-    left_can_interface,
-    arm_prefix,
-):
-    robot_description = generate_robot_description(
-        context,
-        description_package,
-        description_file,
-        arm_type,
-        use_fake_hardware,
-        can_fd,
-        control_mode,
-        right_can_interface,
-        left_can_interface,
-        arm_prefix,
-    )
-
-    controllers_file_str = context.perform_substitution(controllers_file)
-    robot_description_param = {"robot_description": robot_description}
-
-    robot_state_pub_node = Node(
-        package="robot_state_publisher",
-        executable="robot_state_publisher",
-        name="robot_state_publisher",
-        output="screen",
-        parameters=[robot_description_param],
-    )
-
-    control_node = Node(
-        package="controller_manager",
-        executable="ros2_control_node",
-        output="both",
-        parameters=[robot_description_param, controllers_file_str],
-    )
-
-    return [robot_state_pub_node, control_node]
-
-
-def controller_spawner(context: LaunchContext, robot_controller):
-    robot_controller_str = context.perform_substitution(robot_controller)
-
-    if robot_controller_str == "forward_position_controller":
-        left = "left_forward_position_controller"
-        right = "right_forward_position_controller"
-    elif robot_controller_str == "joint_trajectory_controller":
-        left = "left_joint_trajectory_controller"
-        right = "right_joint_trajectory_controller"
-    else:
-        raise ValueError(f"Unknown robot_controller: {robot_controller_str}")
-
-    return [
-        Node(
-            package="controller_manager",
-            executable="spawner",
-            arguments=[left, right, "-c", "/controller_manager"],
-        )
-    ]
-
+    # Register the readiness dependency before starting bringup.
+    return [RegisterEventHandler(OnProcessExit(
+        target_action=controller_spawner, on_exit=start_moveit)),
+        IncludeLaunchDescription(PythonLaunchDescriptionSource(bringup), launch_arguments=args.items())]
 
 def generate_launch_description():
-    print("\033[92m" + "="*60)
-    print("  OpenArm Bimanual MoveIt Demo - SIMULATION MODE")
-    print("  Running with fake hardware (no real robot required)")
-    print("="*60 + "\033[0m")
-
-    declared_arguments = [
-        DeclareLaunchArgument(
-            "description_package",
-            default_value="openarmx_description",
-            description="Package containing robot description files",
-        ),
-        DeclareLaunchArgument(
-            "description_file",
-            default_value="v10.urdf.xacro",
-            description="URDF/Xacro file name",
-        ),
-        DeclareLaunchArgument(
-            "arm_type",
-            default_value="v10",
-            description="Robot arm type",
-        ),
-        DeclareLaunchArgument(
-            "use_fake_hardware",
-            default_value="true",
-            description="Use fake hardware (simulation mode)",
-        ),
-        DeclareLaunchArgument(
-            "robot_controller",
-            default_value="joint_trajectory_controller",
-            choices=["forward_position_controller", "joint_trajectory_controller"],
-            description="Controller type to use",
-        ),
-        DeclareLaunchArgument(
-            "runtime_config_package",
-            default_value="openarmx_bringup",
-            description="Package containing runtime config files",
-        ),
-        DeclareLaunchArgument(
-            "arm_prefix",
-            default_value="",
-            description="Prefix for arm joints",
-        ),
-        DeclareLaunchArgument(
-            "right_can_interface",
-            default_value="can0",
-            description="CAN interface for right arm (unused in simulation)",
-        ),
-        DeclareLaunchArgument(
-            "left_can_interface",
-            default_value="can1",
-            description="CAN interface for left arm (unused in simulation)",
-        ),
-        DeclareLaunchArgument(
-            "controllers_file",
-            default_value="openarmx_v10_bimanual_controllers.yaml",
-            description="Controller configuration file",
-        ),
-        DeclareLaunchArgument(
-            "can_fd",
-            default_value="false",
-            description="Enable CAN-FD (unused in simulation)",
-        ),
-        DeclareLaunchArgument(
-            "control_mode",
-            default_value="mit",
-            choices=["mit", "csp"],
-            description="Control mode (unused in simulation)",
-        ),
-    ]
-
-    description_package = LaunchConfiguration("description_package")
-    description_file = LaunchConfiguration("description_file")
-    arm_type = LaunchConfiguration("arm_type")
-    use_fake_hardware = LaunchConfiguration("use_fake_hardware")
-    robot_controller = LaunchConfiguration("robot_controller")
-    runtime_config_package = LaunchConfiguration("runtime_config_package")
-    controllers_file = LaunchConfiguration("controllers_file")
-    right_can_interface = LaunchConfiguration("right_can_interface")
-    left_can_interface = LaunchConfiguration("left_can_interface")
-    arm_prefix = LaunchConfiguration("arm_prefix")
-    can_fd = LaunchConfiguration("can_fd")
-    control_mode = LaunchConfiguration("control_mode")
-
-    controllers_file_path = PathJoinSubstitution(
-        [FindPackageShare(runtime_config_package), "config",
-         "v10_controllers", controllers_file]
-    )
-
-    # Robot nodes spawner
-    robot_nodes_spawner_func = OpaqueFunction(
-        function=robot_nodes_spawner,
-        args=[
-            description_package,
-            description_file,
-            arm_type,
-            use_fake_hardware,
-            controllers_file_path,
-            can_fd,
-            control_mode,
-            right_can_interface,
-            left_can_interface,
-            arm_prefix,
-        ],
-    )
-
-    # Joint state broadcaster spawner
-    jsb_spawner = Node(
-        package="controller_manager",
-        executable="spawner",
-        arguments=["joint_state_broadcaster",
-                   "--controller-manager", "/controller_manager"],
-    )
-
-    # Arm controller spawner
-    controller_spawner_func = OpaqueFunction(
-        function=controller_spawner,
-        args=[robot_controller]
-    )
-
-    # Gripper controller spawner
-    gripper_spawner = Node(
-        package="controller_manager",
-        executable="spawner",
-        arguments=["left_gripper_controller",
-                   "right_gripper_controller", "-c", "/controller_manager"],
-    )
-
-    # Delayed spawners to ensure proper initialization order
-    delayed_jsb = TimerAction(period=2.0, actions=[jsb_spawner])
-    delayed_arm_ctrl = TimerAction(period=3.0, actions=[controller_spawner_func])
-    delayed_gripper = TimerAction(period=3.5, actions=[gripper_spawner])
-
-    # MoveIt configuration
-    moveit_config = MoveItConfigsBuilder(
-        "openarmx_bimanual", package_name="openarmx_bimanual_moveit_config"
-    ).to_moveit_configs()
-
-    moveit_params = moveit_config.to_dict()
-
-    # Move group node
-    run_move_group_node = Node(
-        package="moveit_ros_move_group",
-        executable="move_group",
-        output="screen",
-        parameters=[moveit_params],
-    )
-
-    # RViz configuration
-    rviz_cfg = os.path.join(
-        get_package_share_directory("openarmx_bimanual_moveit_config"),
-        "config",
-        "moveit.rviz"
-    )
-
-    rviz_node = Node(
-        package="rviz2",
-        executable="rviz2",
-        name="rviz2",
-        output="log",
-        arguments=["-d", rviz_cfg],
-        parameters=[moveit_params],
-    )
-
-    return LaunchDescription(
-        declared_arguments
-        + [
-            robot_nodes_spawner_func,
-            delayed_jsb,
-            delayed_arm_ctrl,
-            delayed_gripper,
-            run_move_group_node,
-            rviz_node,
-        ]
-    )
+    defaults=dict(update_rate='250',use_fake_hardware='true',control_mode='csp',robot_controller='joint_trajectory_controller',
+        description_package='openarmx_integrated_description',description_file='openarmx.urdf.xacro',arm_type='openarmx',
+        right_can_interface='can0',left_can_interface='can1',can_fd='false',controllers_file='openarmx_bimanual_controllers.yaml',
+        runtime_config_package='openarmx_bringup',allowed_start_tolerance='0.02',max_velocity='1.0',max_acceleration='1.0',csp_speed_limit='',trajectory_retime_enable='true',enable_forward_effort='true',feedforward_scale='',arm_prefix='',launch_rviz='true')
+    defaults.update(torque_guard_enable='false',torque_guard_config='',torque_guard_trip_ratio='0.90',torque_guard_release_ratio='0.85',torque_guard_trip_duration_s='0.10',torque_guard_release_duration_s='1.0',torque_guard_scope='per_arm')
+    return LaunchDescription([DeclareLaunchArgument(k,default_value=v) for k,v in defaults.items()]+[OpaqueFunction(function=setup)])

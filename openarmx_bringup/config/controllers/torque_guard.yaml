@@ -1,0 +1,17 @@
+# Configure-only. Peak torque basis: OB04, OB04, OB03, OB03, OB00, OB00, OB00.
+common:
+  torque_guard_limit_nm: [120.0, 120.0, 60.0, 60.0, 14.0, 14.0, 14.0]
+  torque_guard_feedback_timeout_s: 0.05
+  torque_guard_stopped_velocity_rad_s: 0.02
+  torque_guard_stop_timeout_s: 1.0
+  torque_guard_stop_acceleration: [2.0, 2.0, 2.0, 2.0, 3.0, 3.5, 3.5]
+  torque_guard_stop_velocity: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+  torque_guard_hold_kp: [150.0, 150.0, 150.0, 150.0, 50.0, 50.0, 50.0]
+  torque_guard_hold_kd: [15.0, 15.0, 20.0, 15.0, 2.5, 2.5, 2.5]
+  torque_guard_feedforward_scale: 0.8
+  torque_guard_rnea_enable: true
+  torque_guard_feedforward_limit: [20.0, 20.0, 7.0, 7.0, 2.0, 2.0, 2.0]
+  # Ideal MIT Kp*error + Kd*error + tau bound, independent of test trip limits.
+  torque_guard_output_limit_nm: [108.0, 108.0, 54.0, 54.0, 12.6, 12.6, 12.6]
+left: {}
+right: {}

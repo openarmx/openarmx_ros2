@@ -1,6 +1,6 @@
 # Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
 #
-# Copyright (c) 2026 Chengdu Changshu Robot Co., Ltd.
+# Copyright (c) 2026 Tianjin Oribot Intelligent Robot Co., Ltd.
 # https://www.openarmx.com
 #
 # This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike
@@ -14,8 +14,8 @@
 
 moveit_setup_assistant_config:
   urdf:
-    package: openarmx_description
-    relative_path: urdf/robot/v10.urdf.xacro
+    package: openarmx_integrated_description
+    relative_path: urdf/robot/openarmx.urdf.xacro
     xacro_args: bimanual:=true
   srdf:
     relative_path: config/openarmx_bimanual.srdf

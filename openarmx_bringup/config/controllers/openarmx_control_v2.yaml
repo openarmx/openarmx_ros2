@@ -1,0 +1,255 @@
+# Compatibility snapshot kept in parity with config/controllers/modules/{left,right}_arm_controllers.yaml
+# (read directly by external tools such as openarmx_teleop_vr; runtime launches compose from modules/*.yaml).
+controller_manager:
+  ros__parameters:
+    update_rate: 250
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+    left_forward_position_controller:
+      type: openarmx_forward_controller/OpenArmXForwardCommandController
+    left_joint_trajectory_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+    left_gripper_controller:
+      type: forward_command_controller/ForwardCommandController
+    right_forward_position_controller:
+      type: openarmx_forward_controller/OpenArmXForwardCommandController
+    right_joint_trajectory_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+    right_gripper_controller:
+      type: forward_command_controller/ForwardCommandController
+left_forward_position_controller:
+  ros__parameters:
+    joints:
+    - openarmx_left_joint1
+    - openarmx_left_joint2
+    - openarmx_left_joint3
+    - openarmx_left_joint4
+    - openarmx_left_joint5
+    - openarmx_left_joint6
+    - openarmx_left_joint7
+    control_mode: mit
+    rnea_enable: true
+    feedforward_scale: 0.8
+    gravity:
+    - 0.0
+    - 0.0
+    - -9.81
+    command_timeout_s: 0.1
+    q_only_derivatives: zero
+    velocity_law: direct
+    velocity_limit_enable: true
+    acceleration_limit_enable: false
+    max_velocity:
+    - 4.5
+    - 4.5
+    - 6.0
+    - 6.0
+    - 9.9
+    - 9.9
+    - 9.9
+    max_acceleration:
+    - 2.0
+    - 2.0
+    - 2.0
+    - 2.0
+    - 3.0
+    - 3.5
+    - 3.5
+    max_effort:
+    - 120.0
+    - 120.0
+    - 60.0
+    - 60.0
+    - 14.0
+    - 14.0
+    - 14.0
+    kp_joint1: 150.0
+    kd_joint1: 15.0
+    kp_joint2: 150.0
+    kd_joint2: 15.0
+    kp_joint3: 150.0
+    kd_joint3: 20.0
+    kp_joint4: 150.0
+    kd_joint4: 15.0
+    kp_joint5: 50.0
+    kd_joint5: 2.5
+    kp_joint6: 50.0
+    kd_joint6: 2.5
+    kp_joint7: 50.0
+    kd_joint7: 2.5
+    feedforward_effort_limit_enable: true
+    feedforward_slew_rate_enable: true
+    feedforward_effort_limit:
+    - 20.0
+    - 20.0
+    - 7.0
+    - 7.0
+    - 2.0
+    - 2.0
+    - 2.0
+    feedforward_slew_rate:
+    - 8.0
+    - 8.0
+    - 4.0
+    - 4.0
+    - 2.0
+    - 2.0
+    - 2.0
+left_joint_trajectory_controller:
+  ros__parameters:
+    joints:
+    - openarmx_left_joint1
+    - openarmx_left_joint2
+    - openarmx_left_joint3
+    - openarmx_left_joint4
+    - openarmx_left_joint5
+    - openarmx_left_joint6
+    - openarmx_left_joint7
+    command_interfaces:
+    - position
+    state_interfaces:
+    - position
+    - velocity
+    state_publish_rate: 250.0
+    action_monitor_rate: 50.0
+    allow_partial_joints_goal: false
+    constraints:
+      goal_time: 1.0
+      stopped_velocity_tolerance: 0.05
+      openarmx_left_joint1:
+        goal: 0.01
+      openarmx_left_joint2:
+        goal: 0.01
+      openarmx_left_joint3:
+        goal: 0.01
+      openarmx_left_joint4:
+        goal: 0.01
+      openarmx_left_joint5:
+        goal: 0.01
+      openarmx_left_joint6:
+        goal: 0.01
+      openarmx_left_joint7:
+        goal: 0.01
+left_gripper_controller:
+  ros__parameters:
+    joints:
+    - openarmx_left_finger_joint1
+    interface_name: position
+right_forward_position_controller:
+  ros__parameters:
+    joints:
+    - openarmx_right_joint1
+    - openarmx_right_joint2
+    - openarmx_right_joint3
+    - openarmx_right_joint4
+    - openarmx_right_joint5
+    - openarmx_right_joint6
+    - openarmx_right_joint7
+    control_mode: mit
+    rnea_enable: true
+    feedforward_scale: 0.8
+    gravity:
+    - 0.0
+    - 0.0
+    - -9.81
+    command_timeout_s: 0.1
+    q_only_derivatives: zero
+    velocity_law: direct
+    velocity_limit_enable: true
+    acceleration_limit_enable: false
+    max_velocity:
+    - 4.5
+    - 4.5
+    - 6.0
+    - 6.0
+    - 9.9
+    - 9.9
+    - 9.9
+    max_acceleration:
+    - 2.0
+    - 2.0
+    - 2.0
+    - 2.0
+    - 3.0
+    - 3.5
+    - 3.5
+    max_effort:
+    - 120.0
+    - 120.0
+    - 60.0
+    - 60.0
+    - 14.0
+    - 14.0
+    - 14.0
+    kp_joint1: 150.0
+    kd_joint1: 15.0
+    kp_joint2: 150.0
+    kd_joint2: 15.0
+    kp_joint3: 150.0
+    kd_joint3: 20.0
+    kp_joint4: 150.0
+    kd_joint4: 15.0
+    kp_joint5: 50.0
+    kd_joint5: 2.5
+    kp_joint6: 50.0
+    kd_joint6: 2.5
+    kp_joint7: 50.0
+    kd_joint7: 2.5
+    feedforward_effort_limit_enable: true
+    feedforward_slew_rate_enable: true
+    feedforward_effort_limit:
+    - 20.0
+    - 20.0
+    - 7.0
+    - 7.0
+    - 2.0
+    - 2.0
+    - 2.0
+    feedforward_slew_rate:
+    - 8.0
+    - 8.0
+    - 4.0
+    - 4.0
+    - 2.0
+    - 2.0
+    - 2.0
+right_joint_trajectory_controller:
+  ros__parameters:
+    joints:
+    - openarmx_right_joint1
+    - openarmx_right_joint2
+    - openarmx_right_joint3
+    - openarmx_right_joint4
+    - openarmx_right_joint5
+    - openarmx_right_joint6
+    - openarmx_right_joint7
+    command_interfaces:
+    - position
+    state_interfaces:
+    - position
+    - velocity
+    state_publish_rate: 250.0
+    action_monitor_rate: 50.0
+    allow_partial_joints_goal: false
+    constraints:
+      goal_time: 1.0
+      stopped_velocity_tolerance: 0.05
+      openarmx_right_joint1:
+        goal: 0.01
+      openarmx_right_joint2:
+        goal: 0.01
+      openarmx_right_joint3:
+        goal: 0.01
+      openarmx_right_joint4:
+        goal: 0.01
+      openarmx_right_joint5:
+        goal: 0.01
+      openarmx_right_joint6:
+        goal: 0.01
+      openarmx_right_joint7:
+        goal: 0.01
+right_gripper_controller:
+  ros__parameters:
+    joints:
+    - openarmx_right_finger_joint1
+    interface_name: position

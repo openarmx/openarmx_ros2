@@ -1,0 +1,14 @@
+# Returns the reviewed parameter catalog for J1..J7 (OB04/OB03/OB00).
+uint8 joint_index
+---
+bool success
+string motor_type
+string[] names
+uint16[] parameter_indices
+string[] value_types
+string[] units
+float32[] minimum
+float32[] maximum
+bool[] readable
+bool[] writable
+string message

@@ -2,7 +2,7 @@
 <!--
    Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
 
-   Copyright (c) 2026 Chengdu Changshu Robot Co., Ltd.
+   Copyright (c) 2026 Tianjin Oribot Intelligent Robot Co., Ltd.
    https://www.openarmx.com
 
    This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike
@@ -101,6 +101,168 @@
     </group_state>
     <group_state name="open" group="right_gripper">
         <joint name="openarmx_right_finger_joint1" value="0.044"/>
+    </group_state>
+    <!-- Left-arm test poses supplied in degrees; stored here in radians. -->
+    <!-- 低位举手 -->
+    <group_state name="hands_up_low" group="left_arm">
+        <joint name="openarmx_left_joint1" value="0.000000000000"/>
+        <joint name="openarmx_left_joint2" value="0.000000000000"/>
+        <joint name="openarmx_left_joint3" value="0.000000000000"/>
+        <joint name="openarmx_left_joint4" value="1.658062789395"/>
+        <joint name="openarmx_left_joint5" value="0.000000000000"/>
+        <joint name="openarmx_left_joint6" value="0.000000000000"/>
+        <joint name="openarmx_left_joint7" value="0.000000000000"/>
+    </group_state>
+    <!-- 前平举 -->
+    <group_state name="forward_raise" group="left_arm">
+        <joint name="openarmx_left_joint1" value="-1.658062789395"/>
+        <joint name="openarmx_left_joint2" value="0.000000000000"/>
+        <joint name="openarmx_left_joint3" value="0.000000000000"/>
+        <joint name="openarmx_left_joint4" value="0.000000000000"/>
+        <joint name="openarmx_left_joint5" value="0.000000000000"/>
+        <joint name="openarmx_left_joint6" value="0.000000000000"/>
+        <joint name="openarmx_left_joint7" value="0.000000000000"/>
+    </group_state>
+    <!-- 前上举 -->
+    <group_state name="forward_overhead_raise" group="left_arm">
+        <joint name="openarmx_left_joint1" value="-2.181661564993"/>
+        <joint name="openarmx_left_joint2" value="0.000000000000"/>
+        <joint name="openarmx_left_joint3" value="0.000000000000"/>
+        <joint name="openarmx_left_joint4" value="0.000000000000"/>
+        <joint name="openarmx_left_joint5" value="0.000000000000"/>
+        <joint name="openarmx_left_joint6" value="0.000000000000"/>
+        <joint name="openarmx_left_joint7" value="0.000000000000"/>
+    </group_state>
+    <!-- 侧平举 -->
+    <group_state name="lateral_raise" group="left_arm">
+        <joint name="openarmx_left_joint1" value="-1.658062789395"/>
+        <joint name="openarmx_left_joint2" value="-1.570796326795"/>
+        <joint name="openarmx_left_joint3" value="0.000000000000"/>
+        <joint name="openarmx_left_joint4" value="0.000000000000"/>
+        <joint name="openarmx_left_joint5" value="0.000000000000"/>
+        <joint name="openarmx_left_joint6" value="0.000000000000"/>
+        <joint name="openarmx_left_joint7" value="0.000000000000"/>
+    </group_state>
+    <!-- 斜平举 -->
+    <group_state name="diagonal_raise" group="left_arm">
+        <joint name="openarmx_left_joint1" value="-2.530727415392"/>
+        <joint name="openarmx_left_joint2" value="-0.541052068118"/>
+        <joint name="openarmx_left_joint3" value="0.000000000000"/>
+        <joint name="openarmx_left_joint4" value="0.000000000000"/>
+        <joint name="openarmx_left_joint5" value="0.000000000000"/>
+        <joint name="openarmx_left_joint6" value="0.000000000000"/>
+        <joint name="openarmx_left_joint7" value="0.000000000000"/>
+    </group_state>
+    <!-- 前弯举 -->
+    <group_state name="forward_curl" group="left_arm">
+        <joint name="openarmx_left_joint1" value="-1.047197551197"/>
+        <joint name="openarmx_left_joint2" value="0.000000000000"/>
+        <joint name="openarmx_left_joint3" value="0.000000000000"/>
+        <joint name="openarmx_left_joint4" value="1.134464013796"/>
+        <joint name="openarmx_left_joint5" value="0.000000000000"/>
+        <joint name="openarmx_left_joint6" value="0.000000000000"/>
+        <joint name="openarmx_left_joint7" value="0.000000000000"/>
+    </group_state>
+    <!-- 斜弯举 -->
+    <group_state name="diagonal_curl" group="left_arm">
+        <joint name="openarmx_left_joint1" value="-0.785398163397"/>
+        <joint name="openarmx_left_joint2" value="-0.436332312999"/>
+        <joint name="openarmx_left_joint3" value="-0.436332312999"/>
+        <joint name="openarmx_left_joint4" value="1.221730476396"/>
+        <joint name="openarmx_left_joint5" value="-0.174532925199"/>
+        <joint name="openarmx_left_joint6" value="0.000000000000"/>
+        <joint name="openarmx_left_joint7" value="0.000000000000"/>
+    </group_state>
+    <!-- 侧弯举 -->
+    <group_state name="lateral_curl" group="left_arm">
+        <joint name="openarmx_left_joint1" value="0.000000000000"/>
+        <joint name="openarmx_left_joint2" value="-0.872664625997"/>
+        <joint name="openarmx_left_joint3" value="-1.396263401595"/>
+        <joint name="openarmx_left_joint4" value="1.221730476396"/>
+        <joint name="openarmx_left_joint5" value="0.000000000000"/>
+        <joint name="openarmx_left_joint6" value="0.000000000000"/>
+        <joint name="openarmx_left_joint7" value="0.000000000000"/>
+    </group_state>
+    <!-- Right-arm mirrored test poses derived from URDF kinematics (mirror signs: J1..J7 = [-1, -1, -1, +1, -1, -1, -1]). -->
+    <!-- 低位举手 -->
+    <group_state name="hands_up_low" group="right_arm">
+        <joint name="openarmx_right_joint1" value="0.000000000000"/>
+        <joint name="openarmx_right_joint2" value="0.000000000000"/>
+        <joint name="openarmx_right_joint3" value="0.000000000000"/>
+        <joint name="openarmx_right_joint4" value="1.658062789395"/>
+        <joint name="openarmx_right_joint5" value="0.000000000000"/>
+        <joint name="openarmx_right_joint6" value="0.000000000000"/>
+        <joint name="openarmx_right_joint7" value="0.000000000000"/>
+    </group_state>
+    <!-- 前平举 -->
+    <group_state name="forward_raise" group="right_arm">
+        <joint name="openarmx_right_joint1" value="1.658062789395"/>
+        <joint name="openarmx_right_joint2" value="0.000000000000"/>
+        <joint name="openarmx_right_joint3" value="0.000000000000"/>
+        <joint name="openarmx_right_joint4" value="0.000000000000"/>
+        <joint name="openarmx_right_joint5" value="0.000000000000"/>
+        <joint name="openarmx_right_joint6" value="0.000000000000"/>
+        <joint name="openarmx_right_joint7" value="0.000000000000"/>
+    </group_state>
+    <!-- 前上举 -->
+    <group_state name="forward_overhead_raise" group="right_arm">
+        <joint name="openarmx_right_joint1" value="2.181661564993"/>
+        <joint name="openarmx_right_joint2" value="0.000000000000"/>
+        <joint name="openarmx_right_joint3" value="0.000000000000"/>
+        <joint name="openarmx_right_joint4" value="0.000000000000"/>
+        <joint name="openarmx_right_joint5" value="0.000000000000"/>
+        <joint name="openarmx_right_joint6" value="0.000000000000"/>
+        <joint name="openarmx_right_joint7" value="0.000000000000"/>
+    </group_state>
+    <!-- 侧平举 -->
+    <group_state name="lateral_raise" group="right_arm">
+        <joint name="openarmx_right_joint1" value="1.658062789395"/>
+        <joint name="openarmx_right_joint2" value="1.570796326795"/>
+        <joint name="openarmx_right_joint3" value="0.000000000000"/>
+        <joint name="openarmx_right_joint4" value="0.000000000000"/>
+        <joint name="openarmx_right_joint5" value="0.000000000000"/>
+        <joint name="openarmx_right_joint6" value="0.000000000000"/>
+        <joint name="openarmx_right_joint7" value="0.000000000000"/>
+    </group_state>
+    <!-- 斜平举 -->
+    <group_state name="diagonal_raise" group="right_arm">
+        <joint name="openarmx_right_joint1" value="2.530727415392"/>
+        <joint name="openarmx_right_joint2" value="0.541052068118"/>
+        <joint name="openarmx_right_joint3" value="0.000000000000"/>
+        <joint name="openarmx_right_joint4" value="0.000000000000"/>
+        <joint name="openarmx_right_joint5" value="0.000000000000"/>
+        <joint name="openarmx_right_joint6" value="0.000000000000"/>
+        <joint name="openarmx_right_joint7" value="0.000000000000"/>
+    </group_state>
+    <!-- 前弯举 -->
+    <group_state name="forward_curl" group="right_arm">
+        <joint name="openarmx_right_joint1" value="1.047197551197"/>
+        <joint name="openarmx_right_joint2" value="0.000000000000"/>
+        <joint name="openarmx_right_joint3" value="0.000000000000"/>
+        <joint name="openarmx_right_joint4" value="1.134464013796"/>
+        <joint name="openarmx_right_joint5" value="0.000000000000"/>
+        <joint name="openarmx_right_joint6" value="0.000000000000"/>
+        <joint name="openarmx_right_joint7" value="0.000000000000"/>
+    </group_state>
+    <!-- 斜弯举 -->
+    <group_state name="diagonal_curl" group="right_arm">
+        <joint name="openarmx_right_joint1" value="0.785398163397"/>
+        <joint name="openarmx_right_joint2" value="0.436332312999"/>
+        <joint name="openarmx_right_joint3" value="0.436332312999"/>
+        <joint name="openarmx_right_joint4" value="1.221730476396"/>
+        <joint name="openarmx_right_joint5" value="0.174532925199"/>
+        <joint name="openarmx_right_joint6" value="0.000000000000"/>
+        <joint name="openarmx_right_joint7" value="0.000000000000"/>
+    </group_state>
+    <!-- 侧弯举 -->
+    <group_state name="lateral_curl" group="right_arm">
+        <joint name="openarmx_right_joint1" value="0.000000000000"/>
+        <joint name="openarmx_right_joint2" value="0.872664625997"/>
+        <joint name="openarmx_right_joint3" value="1.396263401595"/>
+        <joint name="openarmx_right_joint4" value="1.221730476396"/>
+        <joint name="openarmx_right_joint5" value="0.000000000000"/>
+        <joint name="openarmx_right_joint6" value="0.000000000000"/>
+        <joint name="openarmx_right_joint7" value="0.000000000000"/>
     </group_state>
     <!--END EFFECTOR: Purpose: Represent information about an end effector.-->
     <end_effector name="left_ee" parent_link="openarmx_left_hand" group="left_gripper"/>

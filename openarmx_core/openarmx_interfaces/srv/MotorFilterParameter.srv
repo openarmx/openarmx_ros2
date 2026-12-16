@@ -1,0 +1,24 @@
+# Single-axis ORIBOT parameter readback and restricted catalog-backed writes.
+# J1-J4 are OB04/OB03 and J5-J7 are OB00. Reads are whitelisted in the
+# hardware plugin; writes cover float filter gains, current-loop PI, and the
+# documented W/R loc_kp/spd_kp/spd_ki gains. Internal-loop gain ceilings are
+# provisional engineering caps, not vendor-published stability limits.
+# The J8 gripper is intentionally excluded.
+uint8 READ=0
+uint8 WRITE=1
+uint8 SAVE=2
+uint8 operation
+uint8 joint_index
+uint16 parameter_index
+string parameter_name
+float32 value
+---
+bool success
+bool value_valid
+float32 value
+string parameter_name
+string value_type
+bool writable
+float32 minimum
+float32 maximum
+string message

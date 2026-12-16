@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>openarmx_integrated_description</name>
+  <version>1.0.0</version>
+  <description>Integrated OpenArmX robot assembly description composing body/torso, openarmx_arm_description, and openarmx_gripper_description.</description>
+  <maintainer email="openarmrobot@gmail.com">Tianjin Oribot Intelligent Robot Co., Ltd.</maintainer>
+  <license>CC-BY-NC-SA-4.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <test_depend>ament_cmake_pytest</test_depend>
+
+  <depend>rclpy</depend>
+  <depend>sensor_msgs</depend>
+  <exec_depend>openarmx_arm_description</exec_depend>
+  <exec_depend>openarmx_gripper_description</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>xacro</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Atomic Torso / Base Body Module for OpenArmX.
+  Exposes openarmx_body_link0 plus explicit left/right shoulder mounting frames.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:include filename="$(find openarmx_integrated_description)/urdf/modules/_parts/openarmx_body_macro.xacro" />
+
+  <xacro:macro name="openarmx_body_module"
+    params="body_type:='openarmx'
+            body_prefix:=''
+            no_prefix:=false
+            description_pkg:='openarmx_integrated_description'
+            connected_to:='world'
+            create_parent_link:=true
+            xyz:='0 0 0'
+            rpy:='0 0 0'
+            left_mount_xyz:='0.0 0.031 0.735'
+            left_mount_rpy:='-1.5708 0 0'
+            right_mount_xyz:='0.0 -0.031 0.735'
+            right_mount_rpy:='1.5708 0 0'
+            inertials
+            kinematics
+            kinematics_link">
+
+    <xacro:property name="prefix" value="${'' if no_prefix else 'openarmx_body_'}" />
+
+    <xacro:if value="${create_parent_link and connected_to != ''}">
+      <link name="${connected_to}" />
+    </xacro:if>
+
+    <xacro:unless value="${connected_to == ''}">
+      <joint name="${prefix}${connected_to}_joint" type="fixed">
+        <parent link="${connected_to}" />
+        <child link="${prefix}link0" />
+        <origin xyz="${xyz}" rpy="${rpy}" />
+      </joint>
+    </xacro:unless>
+
+    <xacro:body_link_with_sc
+      name="body_link0"
+      no_prefix="${no_prefix}"
+      kinematics_link="${kinematics_link}" />
+
+    <!-- Standard shoulder mount reference frames for modular arm attachment -->
+    <link name="${prefix}left_mount" />
+    <joint name="${prefix}left_mount_joint" type="fixed">
+      <parent link="${prefix}link0" />
+      <child link="${prefix}left_mount" />
+      <origin xyz="${left_mount_xyz}" rpy="${left_mount_rpy}" />
+    </joint>
+
+    <link name="${prefix}right_mount" />
+    <joint name="${prefix}right_mount_joint" type="fixed">
+      <parent link="${prefix}link0" />
+      <child link="${prefix}right_mount" />
+      <origin xyz="${right_mount_xyz}" rpy="${right_mount_rpy}" />
+    </joint>
+
+  </xacro:macro>
+</robot>

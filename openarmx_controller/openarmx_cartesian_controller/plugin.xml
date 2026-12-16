@@ -1,0 +1,7 @@
+<library path="openarmx_cartesian_controller">
+  <class name="openarmx_cartesian_controller/OpenArmXCartesianController"
+         type="openarmx_cartesian_controller::OpenArmXCartesianController"
+         base_class_type="controller_interface::ControllerInterface">
+    <description>Real-time 250 Hz OpenArmX Cartesian controller with DLS/QP/FD solvers and Pose/Twist/Wrench interfaces.</description>
+  </class>
+</library>

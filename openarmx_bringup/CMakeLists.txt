@@ -1,6 +1,6 @@
 # Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
 #
-# Copyright (c) 2026 Chengdu Changshu Robot Co., Ltd.
+# Copyright (c) 2026 Tianjin Oribot Intelligent Robot Co., Ltd.
 # https://www.openarmx.com
 #
 # This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike
@@ -36,8 +36,16 @@ if(BUILD_TESTING)
   ament_lint_auto_find_test_dependencies()
 endif()
 
-install(DIRECTORY launch config
+install(DIRECTORY launch config rviz
   DESTINATION share/${PROJECT_NAME}
+)
+install(FILES README.md README_CN.md REFERENCE.md REFERENCE_CN.md DESTINATION share/${PROJECT_NAME})
+
+install(PROGRAMS scripts/activate_hardware.py scripts/activate_controllers.py scripts/cartesian_demo.py scripts/mit_trajectory_demo.py scripts/random_fk_cartesian_probe.py DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS scripts/random_fk_cartesian_probe.py
+  RENAME random_fk_cartesian_probe
+  DESTINATION lib/${PROJECT_NAME}
 )
 
 ament_package()
+

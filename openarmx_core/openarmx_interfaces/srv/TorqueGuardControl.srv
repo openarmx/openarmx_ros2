@@ -1,0 +1,10 @@
+uint8 HEARTBEAT=0
+uint8 CLEANUP_CONFIRMED=1
+uint8 RELEASE=2
+uint8 LINKED_STOP=3
+uint8 operation
+string instance_id
+uint64 event_id
+---
+bool accepted
+string message

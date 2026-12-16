@@ -1,168 +1,173 @@
-# OpenArmX Bimanual MoveIt Config
+# openarmx_bimanual_moveit_config
 
-[English](#english) | [中文](#中文)
+[English](README.md) | 简体中文
+
+**版本**：`V6.1`
+
+> **技术详解**：关于启动编排原理、全量参数与配置文件、SRDF 全部预设姿态、ROS 2 接口清单以及 C++/Python/命令行 API 调用方法，请查阅 **[REFERENCE_CN.md](REFERENCE_CN.md)**（[English Reference](REFERENCE.md)）。
+
+## 包简介
+
+`openarmx_bimanual_moveit_config` 是 OpenArmX 双臂 7 自由度机器人（14 个机械臂关节 + 2 个夹爪）的 **MoveIt 2 运动规划、运动学求解、碰撞检测与 RViz 可视化配置包**。
+
+核心功能：
+- 提供双臂规划组（`left_arm`、`right_arm`、`left_gripper`、`right_gripper`）、KDL 逆运动学配置、SRDF 自碰撞屏蔽矩阵及预定义姿态。
+- 提供**仿真（虚拟硬件）**与**真机（SocketCAN）**两种一键启动入口，支持 250 Hz 下的 `CSP` 与 `MIT` 轨迹执行。
+- 提供独立的 `move_group_v2.launch.py`，可直接挂载到已运行的 `openarmx_bringup` 控制栈上（包括四合一 `execution:=unified` 架构）。
 
 ---
 
-### 概述
+## 启动方式
 
-本包为 OpenArmX 双臂机器人系统提供 MoveIt 2 配置。包含所有必要的配置文件、启动文件和脚本，使用 MoveIt 运动规划框架实现双臂及夹爪的运动规划与控制。
-
-### 功能特性
-
-- 双臂 7 自由度配置（left_arm 和 right_arm）
-- 双夹爪控制（left_gripper 和 right_gripper）
-- 支持仿真模式（虚拟硬件）和真实硬件模式
-- 支持 CAN 2.0 和 CAN-FD 通信
-- 支持 MIT 和 CSP 控制模式
-- 预配置的运动规划组和状态
-- 集成 KDL 运动学求解器
-- RViz 可视化与 MoveIt 插件
-
-### 包结构
-
-```
-openarmx_bimanual_moveit_config/
-├── config/
-│   ├── openarmx_bimanual.srdf          # 语义机器人描述文件
-│   ├── openarmx_bimanual.urdf.xacro    # 机器人 URDF (Xacro)
-│   ├── joint_limits.yaml              # 关节速度/加速度限制
-│   ├── kinematics.yaml                # 运动学求解器配置
-│   ├── moveit_controllers.yaml        # MoveIt 控制器配置
-│   ├── ros2_controllers.yaml          # ros2_control 控制器配置
-│   ├── initial_positions.yaml         # 默认关节位置
-│   ├── pilz_cartesian_limits.yaml     # Pilz 规划器笛卡尔限制
-│   ├── sensors_3d.yaml                # 3D 传感器配置
-│   └── moveit.rviz                    # RViz 配置
-├── launch/
-│   ├── demo.launch.py                 # 主演示启动文件（真实硬件）
-│   ├── demo_sim.launch.py             # 仿真模式演示启动文件
-│   ├── move_group.launch.py           # MoveIt move_group 节点
-│   ├── moveit_rviz.launch.py          # 带 MoveIt 插件的 RViz
-│   ├── spawn_controllers.launch.py    # 控制器生成器
-│   └── static_virtual_joint_tfs.launch.py
-├── run_bimanual_moveit_sim.sh         # 快速启动脚本（仿真）
-├── run_bimanual_moveit_with_can2.0.sh # 快速启动脚本（真实硬件）
-├── CMakeLists.txt
-├── package.xml
-└── README.md
-```
-
-### 依赖项
-
-- ROS 2 Humble
-- MoveIt 2
-- ros2_control
-- openarmx_description
-- openarmx_bringup
-- openarmx_hardware
-- openarmx_arm_driver
-
-### 安装
-
-1. 确保工作空间已配置所有 OpenArmX 包
-2. 编译本包：
+先编译并加载 ROS 2 Humble 工作区：
 
 ```bash
+source /opt/ros/humble/setup.bash
 colcon build --packages-select openarmx_bimanual_moveit_config
 source install/setup.bash
 ```
 
-### 使用方法
+### 一、仿真启动（虚拟硬件，无需连接实体机械臂）
 
-#### 仿真模式（无需硬件）
-
-用于无真实硬件的测试：
+#### 方式 A：一键启动仿真 + MoveIt
 
 ```bash
-# 使用便捷脚本
-./run_bimanual_moveit_sim.sh
-
-# 或直接使用 ros2 launch
 ros2 launch openarmx_bimanual_moveit_config demo_sim.launch.py
 ```
 
-#### 真实硬件模式
-
-**重要**：启动真实硬件前，请确保：
-1. CAN 接口（can0、can1）已正确配置
-2. 机械臂已上电且位于零点附近（偏差不超过 30 度）
-
-##### 方法一，使用便捷脚本一键启动
+- 默认参数：`use_fake_hardware:=true`、`control_mode:=csp`、`update_rate:=250`。
+- 如需在仿真下测试 MIT 轨迹模式：
 
 ```bash
-# 使用便捷脚本（自动配置 CAN）
-./run_bimanual_moveit_with_can2.0.sh
+ros2 launch openarmx_bimanual_moveit_config demo_sim.launch.py control_mode:=mit
 ```
 
-##### 方法二，手动配置 CAN 后启动
+- 快捷脚本：`./src/openarmx_ros2/openarmx_bimanual_moveit_config/run_bimanual_moveit_sim.sh`
 
+#### 方式 B：先起 `control_v2` 仿真控制栈（四合一 `unified` 或 `trajectory`），再挂载 MoveIt
+
+终端 1 —— 启动仿真控制栈：
 ```bash
-# 或手动配置 CAN 后启动
-sudo ip link set can0 down
-sudo ip link set can0 type can bitrate 1000000
-sudo ip link set can0 up
-
-sudo ip link set can1 down
-sudo ip link set can1 type can bitrate 1000000
-sudo ip link set can1 up
-
-ros2 launch openarmx_bimanual_moveit_config demo.launch.py
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=true execution:=unified control_mode:=mit launch_rviz:=false
 ```
 
-### 启动参数
-
-| 参数 | 默认值 | 说明 |
-|------|--------|------|
-| `description_package` | `openarmx_description` | 包含 URDF 文件的包 |
-| `description_file` | `v10.urdf.xacro` | URDF/Xacro 文件名 |
-| `arm_type` | `v10` | 机械臂类型 |
-| `use_fake_hardware` | `false` | 启用仿真模式 |
-| `robot_controller` | `joint_trajectory_controller` | 控制器类型（`forward_position_controller` 或 `joint_trajectory_controller`） |
-| `control_mode` | `mit` | 电机控制模式（`mit` 或 `csp`） |
-| `right_can_interface` | `can0` | 右臂 CAN 接口 |
-| `left_can_interface` | `can1` | 左臂 CAN 接口 |
-
-自定义参数示例：
-
+终端 2 —— 挂载 MoveGroup 与 MoveIt RViz：
 ```bash
-ros2 launch openarmx_bimanual_moveit_config demo.launch.py control_mode:=mit
+ros2 launch openarmx_bimanual_moveit_config move_group_v2.launch.py
 ```
-
-### 运动规划组
-
-| 组名 | 关节 | 说明 |
-|------|------|------|
-| `left_arm` | joint1-7 | 左臂（7自由度）|
-| `right_arm` | joint1-7 | 右臂（7自由度）|
-| `left_gripper` | finger_joint1 | 左夹爪 |
-| `right_gripper` | finger_joint1 | 右夹爪 |
-
-### 预定义组状态
-
-| 状态名 | 组 | 说明 |
-|--------|----|----|
-| `home` | left_arm / right_arm | 所有关节为 0 位置 |
-| `hands_up` | left_arm / right_arm | 关节4 为 2 rad，其他为 0 |
-| `closed` | left_gripper / right_gripper | 夹爪完全闭合 (0) |
-| `half_closed` | left_gripper / right_gripper | 夹爪半闭合 (0.022) |
-| `open` | left_gripper / right_gripper | 夹爪完全张开 (0.044) |
 
 ---
 
+### 二、真机启动（实体 SocketCAN 硬件）
+
+#### 启动前准备
+
+配置左右臂 CAN 总线（默认 CAN 2.0，1 Mbps；左臂 = `can1`，右臂 = `can0`）：
+
+```bash
+sudo ip link set can0 down 2>/dev/null || true
+sudo ip link set can1 down 2>/dev/null || true
+sudo ip link set can0 up type can bitrate 1000000
+sudo ip link set can1 up type can bitrate 1000000
+```
+
+#### 方式 A：一键启动真机 + MoveIt（`demo.launch.py`）
+
+CSP 模式（默认）：
+```bash
+ros2 launch openarmx_bimanual_moveit_config demo.launch.py \
+  use_fake_hardware:=false control_mode:=csp \
+  right_can_interface:=can0 left_can_interface:=can1 can_fd:=false
+```
+
+MIT 模式（含动力学重力前馈）：
+```bash
+ros2 launch openarmx_bimanual_moveit_config demo.launch.py \
+  use_fake_hardware:=false control_mode:=mit \
+  right_can_interface:=can0 left_can_interface:=can1 can_fd:=false
+```
+
+开启可选扭矩过载保护：
+```bash
+ros2 launch openarmx_bimanual_moveit_config demo.launch.py \
+  use_fake_hardware:=false control_mode:=csp torque_guard_enable:=true
+```
+
+#### 方式 B：配合四合一 `control_v2` 真机控制栈单独挂载 MoveIt（多模式切换推荐）
+
+终端 1 —— 启动四合一真机控制栈：
+```bash
+ros2 launch openarmx_bringup openarmx.control_v2.launch.py \
+  use_fake_hardware:=false execution:=unified control_mode:=mit \
+  right_can_interface:=can0 left_can_interface:=can1 can_fd:=false launch_rviz:=false
+```
+
+终端 2 —— 挂载 MoveGroup 与 MoveIt RViz：
+```bash
+ros2 launch openarmx_bimanual_moveit_config move_group_v2.launch.py
+```
+
+---
+
+## 常用启动参数
+
+### `demo.launch.py` 与 `demo_sim.launch.py`
+
+| 参数 | 默认值（`demo` / `demo_sim`） | 说明 |
+| --- | --- | --- |
+| `use_fake_hardware` | `false` / `true` | `true` 为仿真模式，`false` 为真机 CAN 硬件 |
+| `control_mode` | `csp` | 机械臂控制模式：`csp` 或 `mit` |
+| `right_can_interface` | `can0` | 右臂 SocketCAN 接口 |
+| `left_can_interface` | `can1` | 左臂 SocketCAN 接口 |
+| `can_fd` | `false` | `false` 为 CAN 2.0（1 Mbps），`true` 为 CAN-FD |
+| `update_rate` | `250` | `ros2_control` 控制周期频率（Hz） |
+| `max_velocity` | `1.0` | 规划与执行关节速度上限，范围 `(0, 1.5]` rad/s |
+| `max_acceleration` | `1.0` | 规划关节加速度上限，范围 `(0, 2.0]` rad/s² |
+| `csp_speed_limit` | `''`（默认跟随 `max_velocity`） | CSP 电机限速覆写，范围 `(0, 15.0]` rad/s |
+| `allowed_start_tolerance` | `0.02` | 执行起点偏差容差，范围 `(0, 5°]` rad |
+| `trajectory_retime_enable` | `true` | 是否启用 MIT 轨迹适配器重定时 |
+| `launch_rviz` | `true` | 是否启动 MoveIt RViz（`config/moveit.rviz`） |
+| `arm_prefix` | `''` | 可选命名空间前缀（多机部署使用） |
+| `description_package` | `openarmx_integrated_description` | URDF/xacro 描述包名 |
+| `torque_guard_enable` | `false` | 是否开启可选过载扭矩保护（配合 `torque_guard_*` 参数） |
+
+> **说明**：`demo.launch.py` 和 `demo_sim.launch.py` 强制要求 `robot_controller:=joint_trajectory_controller`（传入 `forward_position_controller` 会直接校验报错）。
+
+### `move_group_v2.launch.py`
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `namespace` | `''` | 与已启动控制栈一致的 ROS 2 命名空间 |
+| `launch_rviz` | `true` | 是否启动 MoveIt RViz |
+| `max_velocity` | `1.0` | 机械臂规划速度上限，范围 `(0, 1.5]` rad/s |
+| `max_acceleration` | `1.0` | 机械臂规划加速度上限，范围 `(0, 2.0]` rad/s² |
+| `allowed_start_tolerance` | `0.02` | 执行起点偏差容差，范围 `(0, 5°]` rad |
+
+---
+
+## 核心配置文件一览
+
+| 文件 | 作用 |
+| --- | --- |
+| `config/openarmx_bimanual.srdf` | 规划组（`left_arm`、`right_arm`、`left_gripper`、`right_gripper`）、末端定义、预定义姿态（`home`、`hands_up`、`open`/`closed` 等）及自碰撞屏蔽矩阵 |
+| `config/kinematics.yaml` | KDL 逆解配置（搜索分辨率 `0.005`，超时 `0.05 s`） |
+| `config/moveit_controllers.yaml` | MoveIt 控制器映射：`left/right_joint_trajectory_controller`（`FollowJointTrajectory`）与 `left/right_gripper_controller`（`GripperCommand`） |
+| `config/joint_limits.yaml` | 基准关节速度/加速度配置（运行时由 `max_velocity`/`max_acceleration` 动态限幅） |
+| `config/pilz_cartesian_limits.yaml` | Pilz 工业规划器笛卡尔线速度/加速度限幅 |
+| `config/moveit.rviz` | 预配置 MotionPlanning 插件的 RViz 界面布局 |
+
+---
+
+## 更多文档
+
+- **[技术详解与接口文档 (中文)](REFERENCE_CN.md)** | **[Detailed Technical Reference (EN)](REFERENCE.md)** —— 完整原理、26 项全量参数、SRDF 全部姿态表、Action/Service/Topic 接口清单与 C++/Python/CLI 调用示例。
+- [OpenArmX Bringup 启动指南](../openarmx_bringup/README_CN.md) | [Bringup Guide (EN)](../openarmx_bringup/README.md)
+- [OpenArmX ROS 2 仓库总览](../README_CN.md)
+
 ## 许可证
 
-本作品采用知识共享 署名-非商业性使用-相同方式共享 4.0 国际许可协议 (CC BY-NC-SA 4.0) 进行许可。
-
-版权所有 (c) 2026 成都长数机器人有限公司 (Chengdu Changshu Robot Co., Ltd.)
-
-详情请参阅 [LICENSE_CN.md](LICENSE) 文件或访问：http://creativecommons.org/licenses/by-nc-sa/4.0/
-
-## Author
-
-- **Zhang Li** (张力)
-- 公司: Chengdu Changshu Robot Co., Ltd. (成都长数机器人有限公司)
-- 网站: https://openarmx.com/
+采用 [CC BY-NC-SA 4.0](../LICENSE) 许可协议。Copyright (c) 2026 成都长数机器人有限公司 (Chengdu Changshu Robotics Co., Ltd.)。
 
 ---
 
@@ -175,6 +180,7 @@ ros2 launch openarmx_bimanual_moveit_config demo.launch.py control_mode:=mit
 |---------|------|
 | 📧 邮箱 | openarmrobot@gmail.com |
 | 📱 电话/微信 | +86-17746530375 |
-| 🌐 官网 | <https://openarmx.com/> |
-| 📍 地址 | 天津经济技术开发区西区新业八街11号华诚机械厂 |
+| 🌐 官网 | https://openarmx.com/ |
+| 🌐 文档 | http://docs.openarmx.com/ |
+| 📍 地址 | 天津市西青区・稻潮机器人体验基地（明日之城）・天津市人形机器人中心 |
 | 👤 联系人 | 王先生 |

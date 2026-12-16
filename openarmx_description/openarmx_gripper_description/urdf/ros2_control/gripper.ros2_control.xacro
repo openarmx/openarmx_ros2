@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Decoupled ros2_control Hardware Declaration for an Independent End-Effector Gripper (Joint 8).
+  Supports both shared_can (time-sliced Layer-2 slot on the arm's CAN bus at 50-100 Hz)
+  and standalone_can (dedicated CAN interface).
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:macro name="openarmx_gripper_ros2_control"
+    params="arm_prefix:=''
+            component_name:=''
+            transport:='shared_can'
+            can_interface:='can1'
+            motor_id:='8'
+            can_fd:=false
+            bus_divider:='5'
+            control_mode:='mit'
+            csp_speed_limit:='1.0'
+            use_fake_hardware:=false
+            fake_sensor_commands:=false
+            hardware_plugin:='openarmx_hardware/GripperHardware'
+            node_namespace:=''">
+
+    <xacro:property name="resolved_name"
+      value="${component_name if component_name != '' else 'openarmx_' + arm_prefix + 'gripper_hardware_interface'}" />
+
+    <ros2_control name="${resolved_name}" type="system">
+      <hardware>
+        <xacro:if value="${use_fake_hardware}">
+          <plugin>fake_components/GenericSystem</plugin>
+          <param name="fake_sensor_commands">${fake_sensor_commands}</param>
+          <param name="state_following_offset">0.0</param>
+        </xacro:if>
+        <xacro:unless value="${use_fake_hardware}">
+          <plugin>${hardware_plugin}</plugin>
+          <param name="arm_prefix">${arm_prefix}</param>
+          <param name="transport">${transport}</param>
+          <param name="can_interface">${can_interface}</param>
+          <param name="motor_id">${motor_id}</param>
+          <param name="can_fd">${can_fd}</param>
+          <param name="bus_divider">${bus_divider}</param>
+          <param name="control_mode">${control_mode}</param>
+          <param name="csp_speed_limit">${csp_speed_limit}</param>
+          <xacro:if value="${node_namespace != ''}">
+            <param name="node_namespace">${node_namespace}</param>
+          </xacro:if>
+        </xacro:unless>
+      </hardware>
+
+      <joint name="openarmx_${arm_prefix}finger_joint1">
+        <command_interface name="position" />
+        <command_interface name="velocity" />
+        <command_interface name="effort" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="effort">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+      </joint>
+    </ros2_control>
+
+  </xacro:macro>
+</robot>
