@@ -6,13 +6,6 @@
 #   4. Or selective import: vcs import --input openarmx_ros2/openarmx.repos openarmx_tools
 
 repositories:
-  # Teleoperation / Leader arm control package
-  # Optional: For leader-follower teleoperation scenarios
-  openarmx_teleop_bimanual:
-    type: git
-    url: https://github.com/openarmx/openarmx_teleop_bimanual.git
-    version: 6.1_basic
-
   # Tools collection (RViz panels, teaching features)
   # Optional: Includes KP/KD tuning panel, gripper panel, trajectory teaching/playback
   openarmx_tools:
