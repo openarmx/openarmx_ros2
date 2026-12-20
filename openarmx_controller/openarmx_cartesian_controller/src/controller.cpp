@@ -136,8 +136,8 @@ CB OpenArmXCartesianController::on_init() {
     auto_declare<double>("qp_tolerance", 1e-4);
     auto_declare<int>("qp_max_iterations", 40);
     auto_declare<bool>("qp_nullspace_posture_enable", true);
-    auto_declare<double>("qp_nullspace_weight", 0.10);
-    auto_declare<double>("qp_nullspace_kp", 3.5);
+    auto_declare<double>("qp_nullspace_weight", 0.12);
+    auto_declare<double>("qp_nullspace_kp", 2.5);
     auto_declare<std::vector<double>>("qp_posture_nominal", {0.0, 0.08, 0.0, 1.40, 0.0, 0.0, 0.0});
     auto_declare<std::vector<double>>("qp_posture_weights", {0.4, 3.0, 0.0, 0.8, 0.4, 1.0, 0.4});
     auto_declare<double>("fd_stiffness_linear", 160.0);
@@ -1125,14 +1125,22 @@ controller_interface::return_type OpenArmXCartesianController::update(
     // velocity zeroing internally, matching openarmx_fd_ik). Note: do NOT zero prev_dq_ here
     // for QP (exact match to openarmx_qp_ik_node.cpp L1062-1085).
     if (!strict_hold && s.solver_type != SolverType::FD) {
+      bool leash_clamped = false;
       for (int i = 0; i < 7; ++i) {
-        double clamped_q = q_solver_[i];
+        const double before_q = q_solver_[i];
+        double clamped_q = before_q;
         if (s.tracking_leash_enable) {
           const double leash_lo = measured_q[i] - s.tracking_leash_rad[i];
           const double leash_hi = measured_q[i] + s.tracking_leash_rad[i];
           clamped_q = std::clamp(clamped_q, leash_lo, leash_hi);
         }
         q_solver_[i] = std::clamp(clamped_q, q_lo[i], q_hi[i]);
+        if (std::abs(q_solver_[i] - before_q) > 1e-6) {
+          leash_clamped = true;
+        }
+      }
+      if (leash_clamped) {
+        solver_.sync_qp_anchor(q_solver_);
       }
     }
   } else {

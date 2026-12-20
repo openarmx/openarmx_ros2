@@ -61,7 +61,7 @@ openarmx_cartesian_controller/
      大行程保持全速，临近终点自动贴合最大减速度收敛，急停超调降为 `0`。
    - **同向安全前馈**：仅保留与当前位姿误差同向的前馈分量 `max(0, v_ff · dir)`，经细误差门控 `fine_gate` 并再次受 $v_{\text{brake}}$ 封顶，高速反向切换瞬间立刻截断滞后反向分量，有效消除反向过冲。
    - **肘部奇异正则化**：手臂接近完全伸直（`J4 -> 0`）时，`regularize_elbow_singularity_jacobian()`（`kEffectiveFlexionScale = 0.55`）向 J4 注入内收杠杆分量，使肘部平滑屈曲脱奇异。
-   - **正交零空间姿态正则**：在良态区间（$\sigma_{\min} > 0.025$）构造精确任务空间投影 $P_{\text{task}} = J_w^T(J_w J_w^T + 10^{-8} I)^{-1} J_w$，将 `prev_dq` 投影入任务空间以消除快速往复运动中 J2 的零空间单向累积漂移，并在 1-DOF 冗余零空间温和收敛至 `qp_posture_nominal`（左臂自动镜像 J2 符号），不向 6-DOF 末端精度泄漏。
+   - **正交动态锚点零空间稳定器**：在良态区间（$\sigma_{\min} > 0.025$）构造精确任务空间投影 $P_{\text{task}} = J_w^T(J_w J_w^T + 10^{-8} I)^{-1} J_w$，将 `prev_dq` 投影入任务空间以消除快速往复运动中 J2 的单向累积棘轮漂移，施加正交零空间速度阻尼（`0.25 * N^T N`），并围绕运动速度门控的动态跟随锚点 `qp_anchor_`（每次起手对齐当前姿态、运动中仅积分任务空间分量 $P_{\text{task}}\dot{q}$、触碰限位裕量自动顺应）抑制高频 VR 招手漂移，绝不向任何写死默认姿势强拉，也不向 6-DOF 末端精度泄漏。
    - **零堆分配求解**：先尝试无约束 `LDLT`；若触发边界约束，执行投影 Gauss-Seidel（最多 40 轮）并在有效集稳定时调用栈上 `7×7` Active-Set `LDLT` 精修。
    - **可实现性门控**：在 `nonconverged_policy = hold_last | strict` 下由 `strict_step_realizable()`（`kMinAlongRatio = 0.92`、`kMaxOrthoRatio = 0.035`）拦截不可行步进。
 2. **`dls`**：6 轮（`fast` 10 轮）位置级 Gauss-Newton 阻尼最小二乘（自适应奇异阻尼 `sigma_thresh = 0.045`、`max_extra = 0.14`）叠加导纳速度偏移；Twist/纯 Wrench 下采用速度级 DLS。
@@ -165,8 +165,8 @@ $$a = \omega_n^2 (q_{\text{target}} - q) - 2 \zeta \omega_n \dot{q}$$
 | `dls_damping` / `iterations` / `step` / `tolerance` / `max_iter_joint_step` | `double`/`int` | `0.02` / `6` / `0.5` / `1e-4` / `0.15` | 是 | DLS 求解参数 |
 | `qp_position_weight` / `rotation_weight` / `smooth_weight` / `damping` | `double` | `1.0` / `0.35` / `0.08` / `0.001` | 是 | QP 代价权重 |
 | `qp_step` / `qp_tolerance` / `qp_max_iterations` | `double`/`int` | `0.8` / `1e-4` / `40` | 否 | QP PGS 求解器控制参数 |
-| `qp_nullspace_posture_enable` / `weight` / `kp` | `bool`/`double` | `true` / `0.10` / `3.5` | 是 | 正交零空间姿态正则参数 |
-| `qp_posture_nominal` / `qp_posture_weights` | `double[7]` | `[0,0.08,0,1.4,0,0,0]` / `[0.4,3,0,0.8,0.4,1,0.4]` | 是 | 期望姿态（左臂自动镜像 J2）与权重 |
+| `qp_nullspace_posture_enable` / `weight` / `kp` | `bool`/`double` | `true` / `0.12` / `2.5` | 是 | 正交动态锚点零空间稳定与阻尼参数 |
+| `qp_posture_nominal` / `qp_posture_weights` | `double[7]` | `[0,0.08,0,1.4,0,0,0]` / `[0.4,3,0,0.8,0.4,1,0.4]` | 是 | 旧版兼容参数（动态锚点下不再使用写死姿态） |
 | `fd_stiffness_linear` / `angular` / `damping_250hz` | `double` | `160.0` / `120.0` / `0.96` | 是 | FD 虚拟弹簧刚度与阻尼系数 |
 | `fd_virtual_inertia` / `max_pos_err_m` / `max_rot_err_rad` | `double` | `0.10` / `0.08` / `0.35` | 否 | FD 虚拟惯量与误差上限 |
 | `fd_velocity_tracking_gain` / `velocity_reg` / `nullspace_damping_gain` | `double` | `12.0` / `0.02` / `18.0` | 是 | FD 速度跟踪与零空间阻尼增益 |

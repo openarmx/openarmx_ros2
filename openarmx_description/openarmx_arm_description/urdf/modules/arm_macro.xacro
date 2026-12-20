@@ -3,7 +3,7 @@
   Atomic 7-DOF OpenArmX Arm Module (Joints 1..7 ONLY).
   Contains ZERO end-effector / gripper links, frames, or joints.
   Standard mounting input : connected_to (e.g., world or openarmx_body_link0)
-  Standard flange outputs : ${prefix}link7 and ${prefix}link7_pico
+  Standard flange outputs : ${prefix}link7, ${prefix}link7_pico, and ${prefix}tool
 -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
@@ -139,6 +139,14 @@
       <origin rpy="0 3.1416 4.7124" xyz="0 0 0" />
       <parent link="${prefix}link7" />
       <child link="${prefix}link7_pico" />
+    </joint>
+
+    <!-- Arm flange tool frame at link7 <-> gripper mating face (sibling of link7_pico, +58.5 mm along link7 +Z / -58.5 mm along link7_pico Z) -->
+    <link name="${prefix}tool" />
+    <joint name="${prefix}tool_joint" type="fixed">
+      <origin rpy="0 3.1416 4.7124" xyz="0 0 0.0585" />
+      <parent link="${prefix}link7" />
+      <child link="${prefix}tool" />
     </joint>
 
   </xacro:macro>

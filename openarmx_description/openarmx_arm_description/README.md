@@ -20,7 +20,7 @@ It is strictly isolated from gripper and torso assets so single arms can be visu
 
 - **Strict Asset Isolation**: Self-contained meshes (`link0..7` DAE/STL), kinematics, inertials, and joint limits with zero dependency on `openarmx_gripper_description` or `openarmx_integrated_description`.
 - **Automatic Left/Right Mirroring**: `arm_macro.xacro` derives visual/collision reflection, inertial Y-mirroring, and J1/J2 limit offsets automatically from `arm_prefix` (`left_` vs `right_`).
-- **Standardized Tool Flange Frames**: Exports both `link7` and `link7_pico` (teleoperation/TCP reference orientation) for direct downstream mounting of grippers or custom tools.
+- **Standardized Tool Flange Frames**: Exports `link7`, `link7_pico` (teleoperation/TCP reference orientation), and `tool` (`link7` ↔ gripper mating flange face, same orientation as `link7_pico` at `z = +0.0585 m` in `link7`) for direct downstream mounting of grippers or custom tools.
 - **Mode-Aware `ros2_control` Integration**: `arm.ros2_control.xacro` binds `openarmx_hardware/ArmHardware` (`mit` / `csp` / `speed`) for real hardware or `fake_components/GenericSystem` for simulation.
 
 ---

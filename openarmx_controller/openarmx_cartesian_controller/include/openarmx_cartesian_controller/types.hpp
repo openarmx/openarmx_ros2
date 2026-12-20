@@ -162,12 +162,13 @@ struct CartesianSettings {
   double qp_step{0.8};
   double qp_tolerance{1e-4};
   int qp_max_iterations{40};
-  // Orthogonal nullspace posture regularization & anti-ratchet smoothness for 7-DOF QP:
-  // Projects smoothness prev_dq into task space (breaks 1-way J2 swivel flywheel) and gently
-  // biases the 1-DOF redundant nullspace toward natural elbow-down J2 / mid-flexed J4 / centered J6.
+  // Orthogonal dynamic task-following nullspace stabilizer & anti-ratchet smoothness for 7-DOF QP:
+  // Projects smoothness prev_dq into task space, applies strong orthogonal nullspace velocity
+  // damping, and tracks a dynamic task-integrated anchor (seeded at current posture, never a fixed
+  // sitting pose) to prevent VR waving elbow drift with zero pull-back on axis switches.
   bool qp_nullspace_posture_enable{true};
-  double qp_nullspace_weight{0.10};
-  double qp_nullspace_kp{3.5};
+  double qp_nullspace_weight{0.12};
+  double qp_nullspace_kp{2.5};
   Vec7 qp_posture_nominal{(Vec7() << 0.0, 0.08, 0.0, 1.40, 0.0, 0.0, 0.0).finished()};
   Vec7 qp_posture_weights{(Vec7() << 0.4, 3.0, 0.0, 0.8, 0.4, 1.0, 0.4).finished()};
 

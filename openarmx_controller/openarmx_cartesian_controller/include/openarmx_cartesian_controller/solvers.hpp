@@ -37,6 +37,7 @@ struct SolverOutput {
 class CartesianSolverEngine {
  public:
   void reset();
+  void sync_qp_anchor(const Vec7 &q_clamped);
 
   // RT-safe (zero heap allocation): dispatches to authentic 1:1 DLS, QP, or FD solver.
   SolverOutput step(const CartesianSettings &cfg,
@@ -55,6 +56,11 @@ class CartesianSolverEngine {
   // Persistent velocity & acceleration states for Forward Dynamics solver
   Vec7 fd_velocity_{Vec7::Zero()};
   Vec7 fd_accel_{Vec7::Zero()};
+
+  // Dynamic task-integrated nullspace anchor for 7-DOF QP (prevents high-freq VR waving drift
+  // while following deliberate Cartesian motion 1:1 with zero fixed-posture pull-back)
+  Vec7 qp_anchor_{Vec7::Zero()};
+  bool qp_anchor_valid_{false};
 };
 
 // Exposed helpers for unit testing

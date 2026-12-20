@@ -20,7 +20,7 @@
 
 - **资源严格隔离**：完整自包含 `link0..7` 视觉/碰撞网格、运动学、惯性与关节限位，不依赖 `openarmx_gripper_description` 或 `openarmx_integrated_description`。
 - **左右臂自动镜像**：`arm_macro.xacro` 根据 `arm_prefix`（`left_` / `right_`）自动处理网格镜像、质心 Y 轴镜像以及 J1/J2 限位偏置。
-- **标准末端法兰坐标系**：同时导出 `link7` 与 `link7_pico`（遥操作/TCP 参考姿态），便于下游挂载夹爪或自定义末端工具。
+- **标准末端法兰坐标系**：同时导出 `link7`、`link7_pico`（遥操作/TCP 参考姿态）与 `tool`（`link7` 与夹爪对接法兰面，姿态与 `link7_pico` 一致、位于 `link7` 的 `z = +0.0585 m` 处），便于下游挂载夹爪或自定义末端工具。
 - **多模式 `ros2_control` 硬件集成**：`arm.ros2_control.xacro` 支持真机插件 `openarmx_hardware/ArmHardware`（`mit` / `csp` / `speed`）与仿真插件 `fake_components/GenericSystem`。
 
 ---

@@ -83,6 +83,7 @@ openarmx_arm_description/
 | `${P}joint6` | `revolute` | `${P}link5` → `${P}link6` | `0.037426 0 0.131` | `0 0 0` | `1 0 0` |
 | `${P}joint7` | `revolute` | `${P}link6` → `${P}link7` | `-0.0375 0 0` | `0 0 0` | `0 ${reflect} 0` |
 | `${P}link7_pico_joint` | `fixed` | `${P}link7` → `${P}link7_pico` | `0 0 0` | `0 3.1416 4.7124` | — |
+| `${P}tool_joint` | `fixed` | `${P}link7` → `${P}tool` | `0 0 0.0585` | `0 3.1416 4.7124` | — |
 
 ---
 

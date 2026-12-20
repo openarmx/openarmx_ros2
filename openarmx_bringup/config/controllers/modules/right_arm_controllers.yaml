@@ -271,10 +271,8 @@ right_cartesian_controller:
     qp_damping: 0.001
     qp_max_iterations: 40
     qp_nullspace_posture_enable: true
-    qp_nullspace_weight: 0.10
-    qp_nullspace_kp: 3.5
-    qp_posture_nominal: [0.0, 0.08, 0.0, 1.40, 0.0, 0.0, 0.0]
-    qp_posture_weights: [0.4, 3.0, 0.0, 0.8, 0.4, 1.0, 0.4]
+    qp_nullspace_weight: 0.12
+    qp_nullspace_kp: 2.5
     fd_stiffness_linear: 160.0
     fd_stiffness_angular: 120.0
     fd_damping_250hz: 0.96

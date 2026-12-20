@@ -307,6 +307,15 @@ void compute_joint_velocity_bounds(const CartesianSettings &cfg,
 void CartesianSolverEngine::reset() {
   fd_velocity_.setZero();
   fd_accel_.setZero();
+  qp_anchor_.setZero();
+  qp_anchor_valid_ = false;
+}
+
+void CartesianSolverEngine::sync_qp_anchor(const Vec7 &q_clamped) {
+  if (q_clamped.allFinite()) {
+    qp_anchor_ = q_clamped;
+    qp_anchor_valid_ = true;
+  }
 }
 
 SolverOutput CartesianSolverEngine::step(const CartesianSettings &cfg,
@@ -538,12 +547,24 @@ SolverOutput CartesianSolverEngine::solve_qp(const CartesianSettings &cfg, const
   Mat77 h = jw.transpose() * jw;
   Vec7 prev_dq_eff = in.prev_dq;
   Vec7 g_ns = Vec7::Zero();
+  Mat77 p_task = Mat77::Identity();
+  bool has_p_task = false;
+
+  if (!qp_anchor_valid_ || !qp_anchor_.allFinite()) {
+    for (int i = 0; i < 7; ++i) {
+      qp_anchor_[i] = std::clamp(in.q_ref[i], in.q_lower[i], in.q_upper[i]);
+    }
+    qp_anchor_valid_ = true;
+  }
 
   if (cfg.qp_nullspace_posture_enable) {
-    // Compute exact orthogonal task-space projector P_task = Jw^T (Jw Jw^T)^-1 Jw ONLY when
-    // well-conditioned (sigma_min > 0.025). Using tiny regularization (1e-8) guarantees
-    // ||Jw * N|| < 1e-5 so posture terms NEVER leak into 6-DOF TCP position/orientation accuracy,
-    // while smoothly fading to 0 near kinematic singularities (e.g. full extension q4 == 0).
+    // Compute exact orthogonal task-space projector P_task = Jw^T (Jw Jw^T + 1e-8 I)^-1 Jw ONLY
+    // when well-conditioned (sigma_min > 0.025). Guarantees ||Jw * N|| < 1e-5 so nullspace
+    // stabilization NEVER leaks into 6-DOF TCP accuracy, while smoothly fading near singularities.
+    // Instead of pulling toward a hardcoded sitting posture (which twists the arm backward when
+    // switching Cartesian jog axes), we stabilize around a dynamic task-integrated anchor qp_anchor_
+    // that starts at the current posture (0 error) and moves 1:1 with deliberate task motion
+    // P_task * dq while rejecting high-frequency VR waving nullspace drift.
     Eigen::Matrix<double, 6, 6> jjt = jw * jw.transpose();
     Eigen::SelfAdjointEigenSolver<Eigen::Matrix<double, 6, 6>> eig(jjt, Eigen::EigenvaluesOnly);
     if (eig.info() == Eigen::Success) {
@@ -553,35 +574,39 @@ SolverOutput CartesianSolverEngine::solve_qp(const CartesianSettings &cfg, const
         jjt.diagonal().array() += 1e-8;
         const auto jjt_ldlt = jjt.ldlt();
         if (jjt_ldlt.info() == Eigen::Success) {
-          const Mat77 p_task = jw.transpose() * jjt_ldlt.solve(jw);
-          if (p_task.allFinite()) {
+          const Mat77 p_cand = jw.transpose() * jjt_ldlt.solve(jw);
+          if (p_cand.allFinite()) {
+            p_task = p_cand;
+            has_p_task = true;
             // Project prev_dq into task space so smoothness never acts as a 1-way nullspace
             // flywheel that ratchets J2 upward during rapid elbow-centered reversals.
             prev_dq_eff = (1.0 - ns_gate) * in.prev_dq + ns_gate * (p_task * in.prev_dq);
 
             const Mat77 n_proj = Mat77::Identity() - p_task;
+            const Mat77 n_gram = n_proj.transpose() * n_proj;
+            // Orthogonal nullspace kinetic damping (0.25 * N^T N): suppresses elbow wobble toward 0.
+            Mat77 h_ns = (0.25 * ns_gate) * n_gram;
+
+            // Motion-gated dynamic-anchor restoring term: strictly 0 when stationary/idle,
+            // cancels Lie-bracket holonomy drift during rapid 3D VR waving.
             const double ns_w = ns_gate * std::max(0.0, cfg.qp_nullspace_weight);
-            if (ns_w > 0.0) {
-              Vec7 q_nom = cfg.qp_posture_nominal;
-              // Auto-mirror default positive J2 nominal onto left arm (whose J2 range is [-3.176, +0.017])
-              if (q_nom[1] > in.q_upper[1] - 0.03 && in.q_lower[1] < -0.5) {
-                q_nom[1] = -std::abs(q_nom[1]);
-              }
-              Vec7 dq_post = Vec7::Zero();
+            const double motion_gate = std::clamp(vw.norm() / 0.15, 0.0, 1.0);
+            Vec7 g_ns_cand = Vec7::Zero();
+            if (ns_w > 0.0 && motion_gate > 0.0) {
               const double ns_kp = std::max(0.0, cfg.qp_nullspace_kp);
+              Vec7 dq_post = Vec7::Zero();
               for (int i = 0; i < 7; ++i) {
-                const double nom_clamped = std::clamp(q_nom[i], in.q_lower[i], in.q_upper[i]);
-                dq_post[i] = std::clamp(ns_kp * (nom_clamped - in.q_ref[i]), -2.5, 2.5);
+                const double anc_clamped =
+                    std::clamp(qp_anchor_[i], in.q_lower[i], in.q_upper[i]);
+                dq_post[i] =
+                    std::clamp(ns_kp * motion_gate * (anc_clamped - in.q_ref[i]), -1.5, 1.5);
               }
-              const Mat77 w_p = cfg.qp_posture_weights.cwiseMax(0.0).asDiagonal();
-              // Purely orthogonal nullspace posture + nullspace velocity damping (0.003 * N^T N)
-              const Mat77 h_ns = ns_w * (n_proj.transpose() * w_p * n_proj) +
-                                 (0.003 * ns_gate) * (n_proj.transpose() * n_proj);
-              const Vec7 g_ns_cand = -ns_w * (n_proj.transpose() * (w_p * (n_proj * dq_post)));
-              if (h_ns.allFinite() && g_ns_cand.allFinite()) {
-                h += h_ns;
-                g_ns = g_ns_cand;
-              }
+              h_ns += (ns_w * motion_gate) * n_gram;
+              g_ns_cand = -(ns_w * motion_gate) * (n_proj.transpose() * (n_proj * dq_post));
+            }
+            if (h_ns.allFinite() && g_ns_cand.allFinite()) {
+              h += h_ns;
+              g_ns = g_ns_cand;
             }
           }
         }
@@ -715,6 +740,38 @@ SolverOutput CartesianSolverEngine::solve_qp(const CartesianSettings &cfg, const
     out.q_next[i] = std::clamp(in.q_ref[i] + x[i] * in.dt, in.q_lower[i], in.q_upper[i]);
     out.dq_next[i] = (out.q_next[i] - in.q_ref[i]) / in.dt;
   }
+
+  // Advance dynamic nullspace anchor strictly along task-space motion (P_task * dq_next),
+  // yielding smoothly to actual q_next near singularities or when any joint hits its soft margin
+  // so deliberate motions and joint-limit evasions never leave residual pull-back error.
+  if (cfg.qp_nullspace_posture_enable) {
+    bool hit_pos_margin = false;
+    const double eff_margin = std::max(0.02, cfg.position_margin) + 0.005;
+    for (int i = 0; i < 7; ++i) {
+      const double span = std::max(0.0, in.q_upper[i] - in.q_lower[i]);
+      const double m = std::min(eff_margin, 0.45 * span);
+      if (out.q_next[i] <= in.q_lower[i] + m || out.q_next[i] >= in.q_upper[i] - m) {
+        hit_pos_margin = true;
+        break;
+      }
+    }
+    if (has_p_task && !hit_pos_margin) {
+      const Vec7 dq_task = p_task * out.dq_next;
+      if (dq_task.allFinite()) {
+        for (int i = 0; i < 7; ++i) {
+          qp_anchor_[i] =
+              std::clamp(qp_anchor_[i] + dq_task[i] * in.dt, in.q_lower[i], in.q_upper[i]);
+        }
+      } else {
+        qp_anchor_ = out.q_next;
+      }
+    } else {
+      qp_anchor_ = out.q_next;
+    }
+  } else {
+    qp_anchor_ = out.q_next;
+  }
+
   out.ddq_next.setZero();
   out.valid = true;
   return out;
