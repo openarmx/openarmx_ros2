@@ -18,7 +18,7 @@
   <name>openarmx_hardware</name>
   <version>0.3.0</version>
   <description>Hardware interface for  OpenArmX</description>
-  <maintainer email="openarmrobot@gmail.com">天津奥瑞博特智能机器人有限公司</maintainer>
+  <maintainer email="wangxunyue1@163.com">天津奥瑞博特智能机器人有限公司</maintainer>
   <license>CC-BY-NC-SA-4.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>

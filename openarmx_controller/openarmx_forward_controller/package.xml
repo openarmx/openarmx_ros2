@@ -2,7 +2,7 @@
 <package format="3">
   <name>openarmx_forward_controller</name><version>0.2.0</version>
   <description>OpenArmX MIT, CSP and velocity forward reference executor</description>
-  <maintainer email="openarmrobot@gmail.com">OpenArmX</maintainer><license>Apache-2.0</license>
+  <maintainer email="wangxunyue1@163.com">OpenArmX</maintainer><license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>controller_interface</depend><depend>hardware_interface</depend>
   <depend>pluginlib</depend><depend>rclcpp</depend><depend>rclcpp_lifecycle</depend>

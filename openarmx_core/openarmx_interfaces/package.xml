@@ -4,7 +4,7 @@
   <name>openarmx_interfaces</name>
   <version>0.1.0</version>
   <description>OpenArmX shared ROS interfaces.</description>
-  <maintainer email="openarmrobot@gmail.com">OpenArmX</maintainer>
+  <maintainer email="wangxunyue1@163.com">OpenArmX</maintainer>
   <license>CC-BY-NC-SA-4.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>

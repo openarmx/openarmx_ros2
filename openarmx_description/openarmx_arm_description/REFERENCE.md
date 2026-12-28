@@ -148,7 +148,7 @@ Strict isolation and mesh-ownership verification are covered by `test_arm_descri
 
 | Contact | Information |
 |---------|-------------|
-| 📧 Email | openarmrobot@gmail.com |
+| 📧 Email | wangxunyue1@163.com |
 | 📱 Phone / WeChat | +86-17746530375 |
 | 🌐 Website | https://openarmx.com/ |
 | 🌐 Documentation | http://docs.openarmx.com/ |

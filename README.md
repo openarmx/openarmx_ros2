@@ -139,7 +139,7 @@ This repository is licensed under **CC BY-NC-SA 4.0**. See [LICENSE](LICENSE) an
 
 | Contact | Information |
 |---------|-------------|
-| 📧 Email | openarmrobot@gmail.com |
+| 📧 Email | wangxunyue1@163.com |
 | 📱 Phone / WeChat | +86-17746530375 |
 | 🌐 Website | https://openarmx.com/ |
 | 🌐 Documentation | http://docs.openarmx.com/ |

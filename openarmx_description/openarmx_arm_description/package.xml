@@ -4,7 +4,7 @@
   <name>openarmx_arm_description</name>
   <version>1.0.0</version>
   <description>Standalone 7-DOF OpenArmX arm URDF/Xacro, meshes, inertials, limits, and ros2_control macros (Joints 1..7 only).</description>
-  <maintainer email="openarmrobot@gmail.com">Tianjin Oribot Intelligent Robot Co., Ltd.</maintainer>
+  <maintainer email="wangxunyue1@163.com">Tianjin Oribot Intelligent Robot Co., Ltd.</maintainer>
   <license>CC-BY-NC-SA-4.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>

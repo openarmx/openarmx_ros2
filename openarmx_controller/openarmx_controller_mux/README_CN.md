@@ -98,7 +98,7 @@ ros2 topic echo /right_controller_mux/status
 
 | 联系方式 | 信息 |
 |---------|------|
-| 📧 邮箱 | openarmrobot@gmail.com |
+| 📧 邮箱 | wangxunyue1@163.com |
 | 📱 电话/微信 | +86-17746530375 |
 | 🌐 官网 | https://openarmx.com/ |
 | 🌐 文档 | http://docs.openarmx.com/ |

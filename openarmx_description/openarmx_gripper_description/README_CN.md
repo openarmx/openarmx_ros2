@@ -86,7 +86,7 @@ xacro $(ros2 pkg prefix openarmx_gripper_description)/share/openarmx_gripper_des
 
 | 联系方式 | 信息 |
 |---------|------|
-| 📧 邮箱 | openarmrobot@gmail.com |
+| 📧 邮箱 | wangxunyue1@163.com |
 | 📱 电话/微信 | +86-17746530375 |
 | 🌐 官网 | https://openarmx.com/ |
 | 🌐 文档 | http://docs.openarmx.com/ |

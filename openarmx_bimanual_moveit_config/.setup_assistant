@@ -21,7 +21,7 @@ moveit_setup_assistant_config:
     relative_path: config/openarmx_bimanual.srdf
   package_settings:
     author_name: Chengdu Changshu Robot Co., Ltd
-    author_email: openarmrobot@gmail.com
+    author_email: wangxunyue1@163.com
     generated_timestamp: 1753031250
   control_xacro:
     command:

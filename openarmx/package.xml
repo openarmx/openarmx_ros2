@@ -18,7 +18,7 @@
   <name>openarmx</name>
   <version>1.0.0</version>
   <description>Metapackage for OpenArmX</description>
-  <maintainer email="openarmrobot@gmail.com">Chengdu Changshu Robot Co., Ltd</maintainer>
+  <maintainer email="wangxunyue1@163.com">Chengdu Changshu Robot Co., Ltd</maintainer>
   <license>CC-BY-NC-SA-4.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
