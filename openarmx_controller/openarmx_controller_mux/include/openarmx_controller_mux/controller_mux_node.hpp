@@ -75,6 +75,7 @@ class ControllerMuxNode : public rclcpp::Node {
   // Worker thread helpers (tracked & joined on shutdown)
   void launch_worker(std::function<void()> task);
   void reap_finished_workers();
+  void reap_stale_pending_goals();
 
   // Action relay handlers
   void execute_joint_trajectory_goal(
@@ -103,6 +104,7 @@ class ControllerMuxNode : public rclcpp::Node {
   std::string cart_traj_backend_action_;
   double idle_release_s_{0.30};
   double switch_timeout_s_{1.0};
+  double pending_goal_timeout_s_{2.0};
   int readiness_wait_ms_{40};
   bool enable_raw_ctc_topic_trigger_{false};
 
@@ -177,10 +179,14 @@ class ControllerMuxNode : public rclcpp::Node {
   rclcpp_action::Server<CartAction>::SharedPtr cart_action_server_;
   rclcpp_action::Client<CartAction>::SharedPtr cart_action_client_;
 
-  // Pending decisions map for accepted action goals (goal UUID string -> RequestDecision)
+  // Pending decisions map for accepted action goals (goal UUID string -> PendingGoal)
+  struct PendingGoal {
+    RequestDecision decision;
+    double created_steady_s{0.0};
+  };
   std::mutex pending_goal_mutex_;
-  std::unordered_map<std::string, RequestDecision> pending_joint_goals_;
-  std::unordered_map<std::string, RequestDecision> pending_cart_goals_;
+  std::unordered_map<std::string, PendingGoal> pending_joint_goals_;
+  std::unordered_map<std::string, PendingGoal> pending_cart_goals_;
 
   // Status publisher & timer
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_;

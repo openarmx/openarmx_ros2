@@ -130,6 +130,7 @@ def setup(context):
             'csp_speed_limit': value('csp_speed_limit') or value('speed_limit'),
         },
     ).toxml()
+    xml = common.apply_active_calibration(xml, description_package=description_pkg)
 
     root = ET.fromstring(xml)
     arm_hw_sides = tuple(

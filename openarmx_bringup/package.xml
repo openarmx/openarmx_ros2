@@ -28,7 +28,6 @@
   <exec_depend>openarmx_cartesian_trajectory_action</exec_depend>
   <exec_depend>joint_trajectory_controller</exec_depend>
   <exec_depend>openarmx_cartesian_trajectory_controller</exec_depend>
-  <exec_depend>openarmx_cartesian_vr_adapter</exec_depend>
   <exec_depend>forward_command_controller</exec_depend>
   <exec_depend>gripper_controllers</exec_depend>
   <exec_depend>joint_state_broadcaster</exec_depend>
@@ -48,6 +47,7 @@
   <exec_depend>openarmx_gripper_description</exec_depend>
   <exec_depend>openarmx_integrated_description</exec_depend>
   <exec_depend>xacro</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>openarmx_interfaces</exec_depend>

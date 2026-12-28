@@ -124,6 +124,7 @@ def _launch_setup(context):
             "fake_sensor_commands": val("fake_sensor_commands"),
         },
     )
+    robot_description = common.apply_active_calibration(robot_description)
 
     yamls: list[str] = []
     if enable_left:

@@ -1,0 +1,52 @@
+# OpenArmX V6.1 整机标定增量总表
+# - 未标定项统一为 null：启动时不修改原始 URDF 设计几何，不发布未标定相机外参 TF。
+# - 覆盖本文件后，请执行 `colcon build --packages-select openarmx_integrated_description`
+#   并重启控制栈生效。
+schema: openarmx.calibration_delta.v1
+model: OpenArmX_V6.1
+convention: nominal_right_multiply
+units:
+  translation: m
+  angle: rad
+  mass: kg
+  first_moment: kg_m
+  delay: ms
+  depth_offset: mm
+bases: null
+arms:
+  left:
+    kinematics: null
+    tcp: null
+    dynamics: null
+    actuators: null
+    payload: null
+    freedrive: null
+  right:
+    kinematics: null
+    tcp: null
+    dynamics: null
+    actuators: null
+    payload: null
+    freedrive: null
+cameras:
+  left:
+    mount: null
+    intrinsics: null
+    stereo: null
+    rgbd: null
+    depth: null
+  right:
+    mount: null
+    intrinsics: null
+    stereo: null
+    rgbd: null
+    depth: null
+  head:
+    mount: null
+    intrinsics: null
+    stereo: null
+    rgbd: null
+    depth: null
+meta:
+  updated_at: null
+  items: {}

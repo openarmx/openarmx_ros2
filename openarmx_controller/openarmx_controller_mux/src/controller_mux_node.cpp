@@ -134,6 +134,7 @@ ControllerMuxNode::ControllerMuxNode(const rclcpp::NodeOptions &options)
 
   idle_release_s_ = declare_parameter<double>("idle_release_s", 0.30);
   switch_timeout_s_ = declare_parameter<double>("switch_timeout_s", 1.0);
+  pending_goal_timeout_s_ = declare_parameter<double>("pending_goal_timeout_s", 2.0);
   readiness_wait_ms_ = declare_parameter<int>("readiness_wait_ms", 40);
   enable_raw_ctc_topic_trigger_ = declare_parameter<bool>(
       "enable_raw_ctc_topic_trigger", control_mode_ == ControlMode::CSP);
@@ -143,6 +144,10 @@ ControllerMuxNode::ControllerMuxNode(const rclcpp::NodeOptions &options)
   }
   if (!std::isfinite(switch_timeout_s_) || switch_timeout_s_ < 0.05 || switch_timeout_s_ > 10.0) {
     throw std::runtime_error("switch_timeout_s must be in [0.05, 10.0]");
+  }
+  if (!std::isfinite(pending_goal_timeout_s_) || pending_goal_timeout_s_ < 0.2 ||
+      pending_goal_timeout_s_ > 30.0) {
+    throw std::runtime_error("pending_goal_timeout_s must be in [0.2, 30.0]");
   }
   readiness_wait_ms_ = std::clamp(readiness_wait_ms_, 4, 500);
 
@@ -396,8 +401,10 @@ ControllerMuxNode::ControllerMuxNode(const rclcpp::NodeOptions &options)
           }
           if (decision.outcome == RequestOutcome::READY_DIRECT ||
               decision.outcome == RequestOutcome::NEED_SWITCH) {
-            std::lock_guard<std::mutex> plock(pending_goal_mutex_);
-            pending_joint_goals_[uuid_to_string(uuid)] = decision;
+            {
+              std::lock_guard<std::mutex> plock(pending_goal_mutex_);
+              pending_joint_goals_[uuid_to_string(uuid)] = PendingGoal{decision, steady_now_s()};
+            }
             publish_status();
             return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
           }
@@ -412,14 +419,28 @@ ControllerMuxNode::ControllerMuxNode(const rclcpp::NodeOptions &options)
         },
         [this](const std::shared_ptr<JointServerGoalHandle> &goal_handle) {
           RequestDecision decision;
+          bool found = false;
+          const std::string key = uuid_to_string(goal_handle->get_goal_id());
           {
             std::lock_guard<std::mutex> plock(pending_goal_mutex_);
-            const std::string key = uuid_to_string(goal_handle->get_goal_id());
             auto it = pending_joint_goals_.find(key);
             if (it != pending_joint_goals_.end()) {
-              decision = it->second;
+              decision = it->second.decision;
               pending_joint_goals_.erase(it);
+              found = true;
             }
+          }
+          if (!found) {
+            RCLCPP_WARN(get_logger(),
+                        "[%s] Ignoring stale joint trajectory goal %s (reservation already expired)",
+                        arm_.c_str(), key.c_str());
+            if (goal_handle->is_active()) {
+              auto res = std::make_shared<JointAction::Result>();
+              res->error_code = JointAction::Result::INVALID_GOAL;
+              res->error_string = "Goal reservation expired before execution";
+              goal_handle->abort(res);
+            }
+            return;
           }
           launch_worker([this, goal_handle, decision]() {
             execute_joint_trajectory_goal(goal_handle, decision);
@@ -444,8 +465,10 @@ ControllerMuxNode::ControllerMuxNode(const rclcpp::NodeOptions &options)
           }
           if (decision.outcome == RequestOutcome::READY_DIRECT ||
               decision.outcome == RequestOutcome::NEED_SWITCH) {
-            std::lock_guard<std::mutex> plock(pending_goal_mutex_);
-            pending_cart_goals_[uuid_to_string(uuid)] = decision;
+            {
+              std::lock_guard<std::mutex> plock(pending_goal_mutex_);
+              pending_cart_goals_[uuid_to_string(uuid)] = PendingGoal{decision, steady_now_s()};
+            }
             publish_status();
             return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
           }
@@ -460,14 +483,28 @@ ControllerMuxNode::ControllerMuxNode(const rclcpp::NodeOptions &options)
         },
         [this](const std::shared_ptr<CartServerGoalHandle> &goal_handle) {
           RequestDecision decision;
+          bool found = false;
+          const std::string key = uuid_to_string(goal_handle->get_goal_id());
           {
             std::lock_guard<std::mutex> plock(pending_goal_mutex_);
-            const std::string key = uuid_to_string(goal_handle->get_goal_id());
             auto it = pending_cart_goals_.find(key);
             if (it != pending_cart_goals_.end()) {
-              decision = it->second;
+              decision = it->second.decision;
               pending_cart_goals_.erase(it);
+              found = true;
             }
+          }
+          if (!found) {
+            RCLCPP_WARN(get_logger(),
+                        "[%s] Ignoring stale cartesian trajectory goal %s (reservation already expired)",
+                        arm_.c_str(), key.c_str());
+            if (goal_handle->is_active()) {
+              auto res = std::make_shared<CartAction::Result>();
+              res->error_code = 1;
+              res->message = "Goal reservation expired before execution";
+              goal_handle->abort(res);
+            }
+            return;
           }
           launch_worker([this, goal_handle, decision]() {
             execute_cartesian_trajectory_goal(goal_handle, decision);
@@ -495,6 +532,7 @@ ControllerMuxNode::ControllerMuxNode(const rclcpp::NodeOptions &options)
   status_timer_ = create_wall_timer(
       std::chrono::milliseconds(100),
       [this]() {
+        reap_stale_pending_goals();
         reap_finished_workers();
         publish_status();
       },
@@ -734,6 +772,65 @@ void ControllerMuxNode::reap_finished_workers() {
     if (slot.thread.joinable()) {
       slot.thread.join();
     }
+  }
+}
+
+void ControllerMuxNode::reap_stale_pending_goals() {
+  const double now_s = steady_now_s();
+  struct StalePending {
+    Channel ch;
+    std::string goal_id;
+    double age_s;
+  };
+  std::vector<StalePending> expired;
+  {
+    std::lock_guard<std::mutex> plock(pending_goal_mutex_);
+    for (auto it = pending_joint_goals_.begin(); it != pending_joint_goals_.end(); ) {
+      const double age_s = now_s - it->second.created_steady_s;
+      if (age_s >= pending_goal_timeout_s_) {
+        expired.push_back({Channel::JOINT_TRAJ, it->first, age_s});
+        it = pending_joint_goals_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    for (auto it = pending_cart_goals_.begin(); it != pending_cart_goals_.end(); ) {
+      const double age_s = now_s - it->second.created_steady_s;
+      if (age_s >= pending_goal_timeout_s_) {
+        expired.push_back({Channel::CARTESIAN_TRAJ, it->first, age_s});
+        it = pending_cart_goals_.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+  if (expired.empty()) {
+    return;
+  }
+  bool any_released = false;
+  for (const auto &item : expired) {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(2)
+        << "pending " << channel_name(item.ch)
+        << " goal never entered execution (timed out after "
+        << pending_goal_timeout_s_ << "s)";
+    const std::string reason = oss.str();
+    bool released = false;
+    {
+      std::lock_guard<std::mutex> lock(sm_mutex_);
+      released = sm_->abort_pending_action(item.ch, reason);
+    }
+    if (released) {
+      any_released = true;
+    }
+    RCLCPP_WARN(
+        get_logger(),
+        "[%s] Reaped stale pending %s goal %s (age=%.2fs, timeout=%.2fs, released=%s)",
+        arm_.c_str(), channel_name(item.ch), item.goal_id.c_str(),
+        item.age_s, pending_goal_timeout_s_, released ? "true" : "false");
+  }
+  if (any_released) {
+    publish_status();
   }
 }
 

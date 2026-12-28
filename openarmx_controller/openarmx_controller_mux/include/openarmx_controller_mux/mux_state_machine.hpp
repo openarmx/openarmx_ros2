@@ -232,6 +232,27 @@ class MuxStateMachine {
     }
   }
 
+  /// Release an accepted action reservation that never entered execution
+  /// (e.g., rclcpp_action failed to deliver the goal response and skipped handle_accepted).
+  bool abort_pending_action(Channel ch, const std::string &reason) {
+    bool released = false;
+    if (action_busy_ && owner_channel_ == ch) {
+      action_busy_ = false;
+      owner_channel_ = Channel::NONE;
+      released = true;
+    }
+    if (switching_ && switching_is_action_ && switching_target_ == ch) {
+      switching_ = false;
+      switching_target_ = Channel::NONE;
+      switching_is_action_ = false;
+      released = true;
+    }
+    if (released && !reason.empty()) {
+      last_reject_reason_ = reason;
+    }
+    return released;
+  }
+
   /// Sync active controller externally (e.g., if user manually switched via CLI).
   void sync_active_controller(const std::string &ctrl) {
     if (!switching_ && !action_busy_ && !ctrl.empty()) {

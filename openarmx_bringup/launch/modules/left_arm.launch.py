@@ -72,6 +72,7 @@ def _launch_setup(context):
         },
         package="openarmx_arm_description",
     )
+    robot_description = common.apply_active_calibration(robot_description)
 
     config = common.load_merged_module_yamls(
         ["left_arm_controllers.yaml"], update_rate=int(val("update_rate"))

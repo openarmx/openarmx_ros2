@@ -98,6 +98,47 @@ def load_torque_guard_module():
     return module
 
 
+def load_calibration_fusion_module():
+    local = os.path.join(os.path.dirname(os.path.abspath(__file__)), "calibration_fusion.py")
+    path = (
+        local
+        if os.path.isfile(local)
+        else os.path.join(
+            get_package_share_directory("openarmx_bringup"),
+            "launch",
+            "_internal",
+            "calibration_fusion.py",
+        )
+    )
+    spec = importlib.util.spec_from_file_location("openarmx_calibration_fusion", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def apply_active_calibration(
+    xml_str: str,
+    delta_path: str | None = None,
+    description_package: str = "openarmx_integrated_description",
+) -> str:
+    """Apply non-null entries from calibration_delta.yaml before torque_guard & controllers."""
+    fusion = load_calibration_fusion_module()
+    merged_xml, summary = fusion.apply_calibration_to_urdf(
+        xml_str,
+        delta_path=delta_path,
+        description_package=description_package,
+    )
+    joints = summary.get("applied_joints", [])
+    cams = summary.get("applied_cameras", [])
+    if joints or cams:
+        print(
+            f"[OpenArmX Calibration] Applied {len(joints)} joint delta(s) and {len(cams)} camera mount(s) "
+            f"from {summary.get('path')}",
+            flush=True,
+        )
+    return merged_xml
+
+
 def deep_merge(dst: dict, src: dict) -> dict:
     for key, value in src.items():
         if isinstance(value, dict) and isinstance(dst.get(key), dict):
