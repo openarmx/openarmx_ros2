@@ -33,6 +33,7 @@ CB ForwardController::on_init() {
     auto_declare<std::vector<double>>("feedforward_slew_rate",
                                       {8, 8, 4, 4, 2, 2, 2});
     auto_declare<double>("command_timeout_s", .1);
+    auto_declare<double>("command_state_publish_rate", 100.0);
     auto_declare<double>("speed_kout", 5.0);
     auto_declare<std::vector<double>>("gravity", {0, 0, -9.81});
     auto_declare<bool>("velocity_limit_enable", true);
@@ -104,6 +105,12 @@ CB ForwardController::on_configure(const rclcpp_lifecycle::State &) {
     settings_.scale = n->get_parameter("feedforward_scale").as_double();
     settings_.kout = n->get_parameter("speed_kout").as_double();
     settings_.timeout = n->get_parameter("command_timeout_s").as_double();
+    settings_.command_state_publish_rate =
+        n->get_parameter("command_state_publish_rate").as_double();
+    if (!std::isfinite(settings_.command_state_publish_rate) ||
+        settings_.command_state_publish_rate < 0.0 ||
+        settings_.command_state_publish_rate > 1000.0)
+      throw std::runtime_error("command_state_publish_rate must be in [0, 1000]");
     auto g = n->get_parameter("gravity").as_double_array();
     if (g.size() != 3 || !std::all_of(g.begin(), g.end(), [](double x) {
           return std::isfinite(x);
@@ -167,6 +174,12 @@ CB ForwardController::on_configure(const rclcpp_lifecycle::State &) {
                 s.kout = p.as_double();
               else if (name == "command_timeout_s")
                 s.timeout = p.as_double();
+              else if (name == "command_state_publish_rate") {
+                const double rate = p.as_double();
+                if (!std::isfinite(rate) || rate < 0.0 || rate > 1000.0)
+                  throw std::runtime_error("command_state_publish_rate out of [0, 1000]");
+                s.command_state_publish_rate = rate;
+              }
               else if (name == "velocity_limit_enable")
                 s.velocity_limit = p.as_bool();
               else if (name == "acceleration_limit_enable")
@@ -311,6 +324,15 @@ CB ForwardController::on_configure(const rclcpp_lifecycle::State &) {
         realtime_tools::RealtimePublisher<std_msgs::msg::Float64MultiArray>>(
         pub);
     status_->msg_.data.resize(96, 0);
+    auto cmd_js_pub = n->create_publisher<sensor_msgs::msg::JointState>(
+        "~/command_joint_states", rclcpp::QoS(1));
+    command_joint_state_pub_ = std::make_unique<
+        realtime_tools::RealtimePublisher<sensor_msgs::msg::JointState>>(
+        cmd_js_pub);
+    command_joint_state_pub_->msg_.name = joints_;
+    command_joint_state_pub_->msg_.position.assign(7, 0.0);
+    command_joint_state_pub_->msg_.velocity.assign(7, 0.0);
+    command_joint_state_pub_->msg_.effort.assign(7, 0.0);
     return CB::SUCCESS;
   } catch (const std::exception &e) {
     RCLCPP_ERROR(get_node()->get_logger(), "configure: %s", e.what());
@@ -464,6 +486,7 @@ CB ForwardController::on_activate(const rclcpp_lifecycle::State &) {
     }
   }
   activation_ = steady();
+  cmd_state_pub_accum_s_ = 0.0;
   active_ = true;
   return CB::SUCCESS;
 }
@@ -578,6 +601,29 @@ ForwardController::update(const rclcpp::Time &time,
       write(i, 0, q_[i]);
   prev_q_ = q_;
   prev_dq_ = v;
+  if (s.command_state_publish_rate > 0.0 && command_joint_state_pub_) {
+    const double pub_period = 1.0 / s.command_state_publish_rate;
+    cmd_state_pub_accum_s_ += dt;
+    if (cmd_state_pub_accum_s_ + 1e-6 >= pub_period) {
+      cmd_state_pub_accum_s_ = (cmd_state_pub_accum_s_ >= pub_period)
+                                   ? std::fmod(cmd_state_pub_accum_s_, pub_period)
+                                   : 0.0;
+      if (command_joint_state_pub_->trylock()) {
+        auto &js = command_joint_state_pub_->msg_;
+        js.header.stamp = time;
+        for (size_t i = 0; i < 7; ++i) {
+          js.position[i] = q_[i];
+          js.velocity[i] = mode_ == "speed"
+                               ? command_interfaces_[cmd_idx_[i][0]].get_value()
+                               : v[i];
+          js.effort[i] = mode_ == "mit"
+                             ? command_interfaces_[cmd_idx_[i][2]].get_value()
+                             : 0.0;
+        }
+        command_joint_state_pub_->unlockAndPublish();
+      }
+    }
+  }
   if (++ticks_ % 5 == 0 && status_ && status_->trylock()) {
     auto &d = status_->msg_.data;
     d[0] = 1;

@@ -24,6 +24,8 @@
 #include "kinematics_interface/kinematics_interface.hpp"
 #include "pluginlib/class_loader.hpp"
 #include "rclcpp_lifecycle/state.hpp"
+#include "realtime_tools/realtime_publisher.hpp"
+#include "sensor_msgs/msg/joint_state.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "trajectory_msgs/msg/joint_trajectory.hpp"
 #include "trajectory_msgs/msg/multi_dof_joint_trajectory.hpp"
@@ -57,6 +59,12 @@ public:
 
   controller_interface::CallbackReturn on_configure(
     const rclcpp_lifecycle::State & previous_state) override;
+
+  controller_interface::CallbackReturn on_activate(
+    const rclcpp_lifecycle::State & previous_state) override;
+
+  controller_interface::return_type update(
+    const rclcpp::Time & time, const rclcpp::Duration & period) override;
 
 protected:
   /// Convert an incoming Cartesian chunk into a joint trajectory and install it into JTC.
@@ -102,6 +110,9 @@ private:
 
   rclcpp::Subscription<trajectory_msgs::msg::MultiDOFJointTrajectory>::SharedPtr ref_subscriber_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr validation_event_pub_;
+  std::unique_ptr<realtime_tools::RealtimePublisher<sensor_msgs::msg::JointState>>
+    command_joint_state_pub_;
+  double cmd_state_pub_accum_s_{0.0};
 };
 
 }  // namespace openarmx_cartesian_trajectory_controller

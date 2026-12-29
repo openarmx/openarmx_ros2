@@ -279,12 +279,83 @@ controller_interface::CallbackReturn CartesianTrajectoryController::on_configure
     std::bind(&CartesianTrajectoryController::reference_callback, this, std::placeholders::_1));
   validation_event_pub_ = get_node()->create_publisher<std_msgs::msg::String>(
     "~/validation_event", rclcpp::SystemDefaultsQoS());
+  command_joint_state_pub_ =
+    std::make_unique<realtime_tools::RealtimePublisher<sensor_msgs::msg::JointState>>(
+      get_node()->create_publisher<sensor_msgs::msg::JointState>(
+        "~/command_joint_states", rclcpp::QoS(1)));
+  command_joint_state_pub_->msg_.name = command_joint_names_;
+  command_joint_state_pub_->msg_.position.assign(dof_, 0.0);
+  command_joint_state_pub_->msg_.velocity.assign(dof_, 0.0);
+  command_joint_state_pub_->msg_.effort.assign(dof_, 0.0);
 
   // Disable JTC's joint-space command inputs; only ~/cartesian_reference drives this controller.
   joint_command_subscriber_.reset();
   action_server_.reset();
 
   return controller_interface::CallbackReturn::SUCCESS;
+}
+
+controller_interface::CallbackReturn CartesianTrajectoryController::on_activate(
+  const rclcpp_lifecycle::State & previous_state)
+{
+  cmd_state_pub_accum_s_ = 0.0;
+  return JointTrajectoryController::on_activate(previous_state);
+}
+
+controller_interface::return_type CartesianTrajectoryController::update(
+  const rclcpp::Time & time, const rclcpp::Duration & period)
+{
+  const auto ret = JointTrajectoryController::update(time, period);
+  if (ret != controller_interface::return_type::OK)
+  {
+    return ret;
+  }
+  if (ctc_param_listener_ && ctc_param_listener_->is_old(ctc_params_))
+  {
+    ctc_params_ = ctc_param_listener_->get_params();
+  }
+  const double rate = ctc_params_.command_state_publish_rate;
+  double dt = period.seconds();
+  if (!std::isfinite(dt) || dt <= 0.0 || dt > 0.1)
+  {
+    dt = 0.004;
+  }
+  if (rate > 0.0 && command_joint_state_pub_)
+  {
+    const double pub_period = 1.0 / rate;
+    cmd_state_pub_accum_s_ += dt;
+    if (cmd_state_pub_accum_s_ + 1e-6 >= pub_period)
+    {
+      cmd_state_pub_accum_s_ = (cmd_state_pub_accum_s_ >= pub_period)
+                                   ? std::fmod(cmd_state_pub_accum_s_, pub_period)
+                                   : 0.0;
+      if (command_joint_state_pub_->trylock())
+      {
+        auto & js = command_joint_state_pub_->msg_;
+        js.header.stamp = time;
+        for (size_t i = 0; i < dof_; ++i)
+        {
+          js.position[i] =
+            (i < last_commanded_state_.positions.size() &&
+             std::isfinite(last_commanded_state_.positions[i]))
+              ? last_commanded_state_.positions[i]
+              : 0.0;
+          js.velocity[i] =
+            (i < last_commanded_state_.velocities.size() &&
+             std::isfinite(last_commanded_state_.velocities[i]))
+              ? last_commanded_state_.velocities[i]
+              : 0.0;
+          js.effort[i] =
+            (i < last_commanded_state_.effort.size() &&
+             std::isfinite(last_commanded_state_.effort[i]))
+              ? last_commanded_state_.effort[i]
+              : 0.0;
+        }
+        command_joint_state_pub_->unlockAndPublish();
+      }
+    }
+  }
+  return ret;
 }
 
 void CartesianTrajectoryController::publish_validation_event(const std::string & payload) const

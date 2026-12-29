@@ -45,6 +45,7 @@ right_forward_position_controller:
       - 0.0
       - -9.81
     command_timeout_s: 0.1
+    command_state_publish_rate: 100.0
     q_only_derivatives: zero
     velocity_law: direct
     velocity_limit_enable: true
@@ -124,6 +125,7 @@ right_forward_velocity_controller:
       - 0.0
       - -9.81
     command_timeout_s: 0.1
+    command_state_publish_rate: 100.0
     q_only_derivatives: zero
     velocity_law: direct
     velocity_limit_enable: true
@@ -201,6 +203,7 @@ right_joint_trajectory_controller:
       - position
       - velocity
     state_publish_rate: 250.0
+    command_state_publish_rate: 100.0
     action_monitor_rate: 50.0
     allow_partial_joints_goal: false
     constraints:
@@ -313,6 +316,7 @@ right_cartesian_controller:
     cogging_torque_limit: [1.8, 1.5, 0.8, 0.8, 0.25, 0.25, 0.40]
     cogging_leak_s: 15.0
     command_timeout_s: 0.20
+    command_state_publish_rate: 100.0
     wrench_timeout_s: 0.15
     pose_jump_guard_enable: true
     max_pose_jump_pos_m: 0.35
@@ -340,6 +344,7 @@ right_cartesian_trajectory_controller:
       - position
       - velocity
     state_publish_rate: 250.0
+    command_state_publish_rate: 100.0
     action_monitor_rate: 50.0
     allow_partial_joints_goal: false
     kinematics.base: openarmx_body_link0

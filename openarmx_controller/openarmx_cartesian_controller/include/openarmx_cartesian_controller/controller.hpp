@@ -15,6 +15,7 @@
 #include <mutex>
 #include <realtime_tools/realtime_buffer.hpp>
 #include <realtime_tools/realtime_publisher.hpp>
+#include <sensor_msgs/msg/joint_state.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>
 #include <string>
 #include <vector>
@@ -86,6 +87,7 @@ class OpenArmXCartesianController : public controller_interface::ControllerInter
   uint64_t ticks_{0};
   uint64_t step_jump_guards_{0};
   uint32_t fallback_cycles_{0};
+  double cmd_state_pub_accum_s_{0.0};
 
   // Thread-safe Non-RT -> RT communication
   CartesianSettings settings_;
@@ -111,6 +113,8 @@ class OpenArmXCartesianController : public controller_interface::ControllerInter
       current_pose_pub_;
   std::unique_ptr<realtime_tools::RealtimePublisher<std_msgs::msg::Float64MultiArray>>
       diagnostics_pub_;
+  std::unique_ptr<realtime_tools::RealtimePublisher<sensor_msgs::msg::JointState>>
+      command_joint_state_pub_;
 };
 
 }  // namespace openarmx_cartesian_controller

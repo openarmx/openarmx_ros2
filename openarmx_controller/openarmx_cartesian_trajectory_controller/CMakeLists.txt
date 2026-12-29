@@ -13,6 +13,7 @@ set(THIS_PACKAGE_INCLUDE_DEPENDS
   rclcpp
   rclcpp_lifecycle
   realtime_tools
+  sensor_msgs
   std_msgs
   trajectory_msgs
   urdf
@@ -50,6 +51,7 @@ target_link_libraries(openarmx_cartesian_trajectory_controller PUBLIC
   realtime_tools::realtime_tools
   urdf::urdf
   ${geometry_msgs_TARGETS}
+  ${sensor_msgs_TARGETS}
   ${std_msgs_TARGETS}
   ${trajectory_msgs_TARGETS}
 )

@@ -192,6 +192,9 @@ struct CartesianSettings {
   double max_wrench_force{30.0};          // N
   double max_wrench_torque{8.0};          // Nm
   double wrench_ff_scale{1.0};
+
+  // Read-only commanded JointState mirror publish rate (Hz; 0 disables)
+  double command_state_publish_rate{100.0};
 };
 
 // Apply orthogonal dynamic response preset (1:1 match to legacy precision defaults vs fast parameter overrides).

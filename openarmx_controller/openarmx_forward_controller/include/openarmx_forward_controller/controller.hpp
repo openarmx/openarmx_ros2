@@ -10,6 +10,7 @@
 #include <openarmx_interfaces/msg/mit_full_command7.hpp>
 #include <realtime_tools/realtime_buffer.hpp>
 #include <realtime_tools/realtime_publisher.hpp>
+#include <sensor_msgs/msg/joint_state.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>
 namespace openarmx_forward_controller {
 class ForwardController : public controller_interface::ControllerInterface {
@@ -39,6 +40,7 @@ private:
     Values vmax{4.5, 4.5, 6, 6, 9.9, 9.9, 9.9};
     Values amax{2, 2, 2, 2, 3, 3.5, 3.5};
     std::array<double, 3> gravity{0, 0, -9.81};
+    double command_state_publish_rate{100.0};
   };
   std::vector<std::string> joints_, interfaces_;
   std::string mode_, velocity_law_, q_only_derivatives_;
@@ -61,7 +63,7 @@ private:
   std::mutex input_mutex_;
   std::atomic<bool> active_{false};
   std::atomic<uint64_t> rejected_{0};
-  double activation_{0};
+  double activation_{0}, cmd_state_pub_accum_s_{0};
   uint64_t simple_seq_{0}, ticks_{0};
   rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr simple_sub_;
   rclcpp::Subscription<openarmx_interfaces::msg::JointReference7>::SharedPtr
@@ -72,6 +74,9 @@ private:
   std::unique_ptr<
       realtime_tools::RealtimePublisher<std_msgs::msg::Float64MultiArray>>
       status_;
+  std::unique_ptr<
+      realtime_tools::RealtimePublisher<sensor_msgs::msg::JointState>>
+      command_joint_state_pub_;
   bool accept(Command &, const std::array<std::string, 7> &, size_t,
               const rclcpp::MessageInfo &);
   bool within_limits(const Command &, const Settings &) const;

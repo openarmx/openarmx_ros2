@@ -158,6 +158,7 @@ CB OpenArmXCartesianController::on_init() {
     auto_declare<double>("max_wrench_force", 30.0);
     auto_declare<double>("max_wrench_torque", 8.0);
     auto_declare<double>("wrench_ff_scale", 1.0);
+    auto_declare<double>("command_state_publish_rate", 100.0);
 
     return CB::SUCCESS;
   } catch (const std::exception &e) {
@@ -346,6 +347,13 @@ CB OpenArmXCartesianController::on_configure(const rclcpp_lifecycle::State &) {
     settings_.max_wrench_force = n->get_parameter("max_wrench_force").as_double();
     settings_.max_wrench_torque = n->get_parameter("max_wrench_torque").as_double();
     settings_.wrench_ff_scale = n->get_parameter("wrench_ff_scale").as_double();
+    settings_.command_state_publish_rate =
+        n->get_parameter("command_state_publish_rate").as_double();
+    if (!std::isfinite(settings_.command_state_publish_rate) ||
+        settings_.command_state_publish_rate < 0.0 ||
+        settings_.command_state_publish_rate > 1000.0) {
+      throw std::runtime_error("command_state_publish_rate must be finite in [0, 1000]");
+    }
 
     const std::string urdf_xml = n->get_parameter("robot_description").as_string();
     kin_dyn_.configure(urdf_xml, joints_, base_frame_, tip_frame_, settings_.gravity,
@@ -466,6 +474,14 @@ CB OpenArmXCartesianController::on_configure(const rclcpp_lifecycle::State &) {
     // [0..19]: core solver/arbiter diagnostics; [20]: control_mode (0=mit,1=csp,2=speed);
     // [21..27]: live RT kp_joint1..7; [28..34]: live RT kd_joint1..7
     diagnostics_pub_->msg_.data.assign(35, 0.0);
+
+    command_joint_state_pub_ =
+        std::make_unique<realtime_tools::RealtimePublisher<sensor_msgs::msg::JointState>>(
+            n->create_publisher<sensor_msgs::msg::JointState>("~/command_joint_states", 1));
+    command_joint_state_pub_->msg_.name = joints_;
+    command_joint_state_pub_->msg_.position.assign(7, 0.0);
+    command_joint_state_pub_->msg_.velocity.assign(7, 0.0);
+    command_joint_state_pub_->msg_.effort.assign(7, 0.0);
 
     // Online dynamic parameter reconfiguration (RT-safe via settings_buf_)
     param_cb_ = n->add_on_set_parameters_callback(
@@ -700,6 +716,12 @@ CB OpenArmXCartesianController::on_configure(const rclcpp_lifecycle::State &) {
                 next.max_pose_jump_pos_m = std::max(0.01, finite_double(p));
               } else if (name == "max_pose_jump_rot_rad") {
                 next.max_pose_jump_rot_rad = std::max(0.05, finite_double(p));
+              } else if (name == "command_state_publish_rate") {
+                const double r = finite_double(p);
+                if (r < 0.0 || r > 1000.0) {
+                  throw std::runtime_error("command_state_publish_rate must be in [0, 1000]");
+                }
+                next.command_state_publish_rate = r;
               } else {
                 throw std::runtime_error("parameter requires reconfigure: " + name);
               }
@@ -861,6 +883,7 @@ CB OpenArmXCartesianController::on_activate(const rclcpp_lifecycle::State &) {
     guard_was_blocked_ = false;
     step_jump_guards_ = 0;
     fallback_cycles_ = 0;
+    cmd_state_pub_accum_s_ = 0.0;
 
     Iso init_pose = Iso::Identity();
     kin_dyn_.compute_fk(q_ref_, init_pose);
@@ -1229,6 +1252,8 @@ controller_interface::return_type OpenArmXCartesianController::update(
   }
 
   // 7. Write commands directly to hardware command_interfaces_ (MIT / CSP / Speed)
+  Vec7 cmd_vel_written = dq_cmd;
+  Vec7 cmd_effort_written = Vec7::Zero();
   if (control_mode_ == "mit") {
     Vec7 tau_ff = Vec7::Zero();
     if (s.rnea_enable) {
@@ -1391,6 +1416,7 @@ controller_interface::return_type OpenArmXCartesianController::update(
       const double tau_rnea_out = ff_limiter_.step(i, tau_ff[i], dt, s.ff_limit_enable, s.ff_max[i],
                                                    s.ff_slew_enable, s.ff_rate[i], tmax_[i]);
       const double tau_out = std::clamp(tau_rnea_out + tau_comp[i], -tmax_[i], tmax_[i]);
+      cmd_effort_written[i] = tau_out;
       write_cmd(static_cast<size_t>(i), 0, q_ref_[i]);
       write_cmd(static_cast<size_t>(i), 1, dq_cmd[i]);
       write_cmd(static_cast<size_t>(i), 2, tau_out);
@@ -1410,11 +1436,34 @@ controller_interface::return_type OpenArmXCartesianController::update(
           v_out = std::clamp(v_out, -s.vmax[i], s.vmax[i]);
         }
       }
+      cmd_vel_written[i] = v_out;
       write_cmd(static_cast<size_t>(i), 0, v_out);
     }
   }
 
   prev_out_dq_ = dq_cmd;
+
+  // 7b. Non-blocking read-only commanded JointState mirror (default 100 Hz, configurable)
+  if (s.command_state_publish_rate > 0.0 && command_joint_state_pub_) {
+    const double pub_period = 1.0 / s.command_state_publish_rate;
+    cmd_state_pub_accum_s_ += dt;
+    if (cmd_state_pub_accum_s_ + 1e-6 >= pub_period) {
+      cmd_state_pub_accum_s_ = (cmd_state_pub_accum_s_ >= pub_period)
+                                   ? std::fmod(cmd_state_pub_accum_s_, pub_period)
+                                   : 0.0;
+      if (command_joint_state_pub_->trylock()) {
+        auto &js = command_joint_state_pub_->msg_;
+        js.header.stamp = time;
+        for (size_t i = 0; i < 7; ++i) {
+          const int idx = static_cast<int>(i);
+          js.position[i] = q_ref_[idx];
+          js.velocity[i] = cmd_vel_written[idx];
+          js.effort[i] = cmd_effort_written[idx];
+        }
+        command_joint_state_pub_->unlockAndPublish();
+      }
+    }
+  }
 
   // 8. Non-blocking RT diagnostics & current TCP pose publishing at 50 Hz (every 5 ticks @ 250 Hz)
   if (++ticks_ % 5 == 0) {

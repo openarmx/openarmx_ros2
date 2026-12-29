@@ -35,6 +35,7 @@ left_forward_position_controller:
     - 0.0
     - -9.81
     command_timeout_s: 0.1
+    command_state_publish_rate: 100.0
     q_only_derivatives: zero
     velocity_law: direct
     velocity_limit_enable: true
@@ -111,6 +112,7 @@ left_joint_trajectory_controller:
     - position
     - velocity
     state_publish_rate: 250.0
+    command_state_publish_rate: 100.0
     action_monitor_rate: 50.0
     allow_partial_joints_goal: false
     constraints:
@@ -153,6 +155,7 @@ right_forward_position_controller:
     - 0.0
     - -9.81
     command_timeout_s: 0.1
+    command_state_publish_rate: 100.0
     q_only_derivatives: zero
     velocity_law: direct
     velocity_limit_enable: true
@@ -229,6 +232,7 @@ right_joint_trajectory_controller:
     - position
     - velocity
     state_publish_rate: 250.0
+    command_state_publish_rate: 100.0
     action_monitor_rate: 50.0
     allow_partial_joints_goal: false
     constraints:

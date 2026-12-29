@@ -75,3 +75,11 @@ openarmx_cartesian_trajectory_controller:
       one_of<>: [["strict", "best_effort"]],
     }
   }
+  command_state_publish_rate: {
+    type: double,
+    default_value: 100.0,
+    description: "Publish rate in Hz for the read-only ~/command_joint_states mirror (0 disables).",
+    validation: {
+      bounds<>: [0.0, 1000.0],
+    }
+  }
