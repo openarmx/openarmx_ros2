@@ -17,6 +17,7 @@
 #include <realtime_tools/realtime_publisher.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>
+#include <std_msgs/msg/string.hpp>
 #include <string>
 #include <vector>
 
@@ -59,6 +60,8 @@ class OpenArmXCartesianController : public controller_interface::ControllerInter
   bool has_vel_state_{false};
   bool guard_enabled_{false};
   bool guard_was_blocked_{false};
+  std::atomic<bool> hw_paused_{false};
+  bool hw_was_paused_{false};
   std::array<size_t, 2> guard_idx_{};
 
   // Core RT modules (zero dynamic allocation in update())
@@ -104,6 +107,7 @@ class OpenArmXCartesianController : public controller_interface::ControllerInter
   std::atomic<uint64_t> rejected_msgs_{0};
 
   // ROS 2 subscriptions & RT publishers
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr safety_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr pose_sub_;
   rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr twist_sub_;
   rclcpp::Subscription<geometry_msgs::msg::WrenchStamped>::SharedPtr wrench_sub_;

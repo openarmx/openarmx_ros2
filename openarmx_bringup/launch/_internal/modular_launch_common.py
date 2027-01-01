@@ -718,6 +718,11 @@ def configure_arm_controllers_and_adapters(
                         )
                     )
 
+            has_real_arm_hw = any(
+                (hw.findtext("plugin") or "").strip() == "openarmx_hardware/ArmHardware"
+                for rc in root.findall("ros2_control")
+                for hw in rc.findall("hardware")
+            )
             mux_params = {
                 "arm": side,
                 "control_mode": side_mode,
@@ -730,6 +735,8 @@ def configure_arm_controllers_and_adapters(
                 "idle_release_s": 0.30,
                 "switch_timeout_s": 1.0,
                 "readiness_wait_ms": 40,
+                "require_hardware_safety_gate": bool(has_real_arm_hw),
+                "safety_alert_topic": f"openarmx_{side}_hardware_params/safety_alert",
             }
             if side_mode == "csp":
                 mux_params.update(

@@ -25,6 +25,7 @@ CB ForwardController::on_init() {
     auto_declare<bool>("rnea_enable", true);
     auto_declare<bool>("legacy_gripper_enable", false);
     auto_declare<bool>("torque_guard_enable", false);
+    auto_declare<std::string>("safety_alert_topic", "");
     auto_declare<double>("feedforward_scale", .8);
     auto_declare<bool>("feedforward_effort_limit_enable", true);
     auto_declare<bool>("feedforward_slew_rate_enable", true);
@@ -236,12 +237,35 @@ CB ForwardController::on_configure(const rclcpp_lifecycle::State &) {
       throw std::runtime_error("legacy eight-position packets require MIT/CSP");
     gripper_pub_ = n->create_publisher<std_msgs::msg::Float64MultiArray>(
         "~/legacy_gripper_command", qos);
+    std::string safety_topic = n->get_parameter("safety_alert_topic").as_string();
+    if (safety_topic.empty()) {
+      const std::string side =
+          (joints_[0].find("right") != std::string::npos) ? "right" : "left";
+      safety_topic = "openarmx_" + side + "_hardware_params/safety_alert";
+    }
+    safety_sub_ = n->create_subscription<std_msgs::msg::String>(
+        safety_topic, rclcpp::QoS(1).reliable().transient_local(),
+        [this](std_msgs::msg::String::ConstSharedPtr m) {
+          if (!m) return;
+          const std::string &d = m->data;
+          const bool paused =
+              d.rfind("MOTION_PAUSED", 0) == 0 ||
+              d.rfind("FAULT_LATCHED", 0) == 0 ||
+              d.rfind("MOTOR_HEALTH_FAULT", 0) == 0 ||
+              d.find("rearm=IN_PROGRESS") != std::string::npos;
+          if (paused) {
+            hw_paused_.store(true, std::memory_order_release);
+          } else if (d.rfind("OK", 0) == 0) {
+            hw_paused_.store(false, std::memory_order_release);
+          }
+        });
     simple_sub_ = n->create_subscription<std_msgs::msg::Float64MultiArray>(
         "~/commands", sub_qos,
         [this](std_msgs::msg::Float64MultiArray::SharedPtr m) {
           std::lock_guard<std::mutex> lock(input_mutex_);
           const bool with_gripper = m->data.size() == 8 && legacy_gripper_enable_;
-          if (!active_ || guard_blocked_ || (m->data.size() != 7 && !with_gripper)) {
+          if (!active_ || guard_blocked_ || hw_paused_.load(std::memory_order_acquire) ||
+              (m->data.size() != 7 && !with_gripper)) {
             ++rejected_;
             return;
           }
@@ -342,7 +366,7 @@ CB ForwardController::on_configure(const rclcpp_lifecycle::State &) {
 bool ForwardController::accept(Command &c,
                                const std::array<std::string, 7> &names,
                                size_t stream, const rclcpp::MessageInfo &info) {
-  if (!active_ || guard_blocked_ || !valid(c) ||
+  if (!active_ || guard_blocked_ || hw_paused_.load(std::memory_order_acquire) || !valid(c) ||
       !std::equal(names.begin(), names.end(), joints_.begin()) ||
       c.stamp <= 0) {
     ++rejected_;
@@ -422,7 +446,10 @@ ForwardController::state_interface_configuration() const {
 CB ForwardController::on_activate(const rclcpp_lifecycle::State &) {
   std::lock_guard<std::mutex> lock(input_mutex_);
   feedforward_.reset();
+  input_.writeFromNonRT(Command{});
   guard_was_blocked_=false;guard_blocked_=false;guard_source_boundary_=get_node()->now().seconds();
+  const bool paused_at_activate = hw_paused_.load(std::memory_order_acquire);
+  hw_was_paused_ = paused_at_activate;
   if(guard_enabled_){
     for(size_t i=0;i<2;++i){bool found=false;const auto name=joints_[0]+(i==0?"/torque_guard_state":"/torque_guard_event");
       for(size_t k=0;k<state_interfaces_.size();++k)if(state_interfaces_[k].get_name()==name){guard_indices_[i]=k;found=true;break;}
@@ -459,8 +486,9 @@ CB ForwardController::on_activate(const rclcpp_lifecycle::State &) {
 
     // Bumpless handoff: preserve previous controller's held position command (preserving
     // gravity-sag holding error Delta_q) if finite, within URDF bounds, and close to q_meas.
+    // Skip bumpless handoff when reactivating out of hardware fault pause: always hold q_meas.
     double q_seed = q_meas;
-    if (mode_ != "speed") {
+    if (mode_ != "speed" && !paused_at_activate) {
       const double prev_cmd_q = command_interfaces_[cmd_idx_[i][0]].get_value();
       if (std::isfinite(prev_cmd_q) &&
           std::abs(prev_cmd_q - q_meas) <= kMaxBumplessPosDeltaRad &&
@@ -494,7 +522,9 @@ void ForwardController::write(size_t i, size_t k, double v) {
   command_interfaces_[cmd_idx_[i][k]].set_value(v);
 }
 CB ForwardController::on_deactivate(const rclcpp_lifecycle::State &) {
+  std::lock_guard<std::mutex> lock(input_mutex_);
   active_ = false;
+  input_.writeFromNonRT(Command{});
   feedforward_.reset();
   for (size_t i = 0; i < 7; ++i) {
     if (mode_ == "speed")
@@ -525,6 +555,17 @@ ForwardController::update(const rclcpp::Time &time,
     measured_q[i] = state_interfaces_[state_idx_[i]].get_value();
     if (!std::isfinite(measured_q[i]))
       return controller_interface::return_type::ERROR;
+  }
+  const bool hw_paused = hw_paused_.load(std::memory_order_acquire);
+  if (hw_paused || hw_was_paused_) {
+    q_ = measured_q;
+    prev_q_ = measured_q;
+    prev_dq_.fill(0);
+    feedforward_.reset();
+    activation_ = now;
+    guard_source_boundary_ = time.seconds();
+    ok = false;
+    hw_was_paused_ = hw_paused;
   }
   if(guard_enabled_){
     const double state=state_interfaces_[guard_indices_[0]].get_value();

@@ -482,7 +482,9 @@ public:
     safety_sub_=create_subscription<std_msgs::msg::String>(
       "openarmx_"+side_+"_hardware_params/safety_alert",rclcpp::QoS(1).reliable().transient_local(),
       [this](std_msgs::msg::String::ConstSharedPtr m) {
-        if (m->data.rfind("MOTION_PAUSED",0)==0 || m->data.rfind("FAULT_LATCHED",0)==0) {
+        if (m->data.rfind("MOTION_PAUSED",0)==0 || m->data.rfind("FAULT_LATCHED",0)==0 ||
+            m->data.rfind("MOTOR_HEALTH_FAULT",0)==0 ||
+            m->data.find("rearm=IN_PROGRESS") != std::string::npos) {
           if (!fault_paused_) RCLCPP_ERROR(get_logger(), "Trajectory input locked: %s",m->data.c_str());
           fault_paused_=true;fault_pause_reason_=m->data;
         } else if (m->data.rfind("OK",0)==0 && fault_paused_) {

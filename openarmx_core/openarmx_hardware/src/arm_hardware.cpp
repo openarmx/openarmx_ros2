@@ -54,6 +54,12 @@ ArmHardware::ArmHardware() {
 }
 
 ArmHardware::~ArmHardware() {
+  if (auto group = motor_fault_hold_.group()) {
+    const std::size_t arm_idx = (arm_prefix_ == "right_") ? 1 : 0;
+    group->arm_active[arm_idx].store(false, std::memory_order_release);
+    group->arm_ready[arm_idx].store(false, std::memory_order_release);
+    group->arm_configured[arm_idx].store(false, std::memory_order_release);
+  }
   if (param_spin_thread_active_.exchange(false)) {
     if (param_executor_) {
       param_executor_->cancel();
@@ -207,6 +213,9 @@ hardware_interface::CallbackReturn ArmHardware::on_init(
         param_node_->create_client<controller_manager_msgs::srv::SwitchController>(
             manager + "switch_controller");
     rearm_client_node_ = std::make_shared<rclcpp::Node>(node_name + "_rearm", node_ns);
+    rearm_list_client_ =
+        rearm_client_node_->create_client<controller_manager_msgs::srv::ListControllers>(
+            manager + "list_controllers");
     rearm_switch_client_ =
         rearm_client_node_->create_client<controller_manager_msgs::srv::SwitchController>(
             manager + "switch_controller");
@@ -728,6 +737,10 @@ hardware_interface::CallbackReturn ArmHardware::on_activate(
     paused_poll_index_ = 0;
   }
   health_expected_active_.store(true, std::memory_order_release);
+  if (auto group = motor_fault_hold_.group()) {
+    const std::size_t arm_idx = (arm_prefix_ == "right_") ? 1 : 0;
+    group->arm_active[arm_idx].store(true, std::memory_order_release);
+  }
   return CallbackReturn::SUCCESS;
 }
 
@@ -735,6 +748,12 @@ hardware_interface::CallbackReturn ArmHardware::on_deactivate(
     const rclcpp_lifecycle::State& /*previous_state*/) {
   torque_guard_.deactivate();
   health_expected_active_.store(false, std::memory_order_release);
+  if (auto group = motor_fault_hold_.group()) {
+    const std::size_t arm_idx = (arm_prefix_ == "right_") ? 1 : 0;
+    group->arm_active[arm_idx].store(false, std::memory_order_release);
+    group->arm_ready[arm_idx].store(false, std::memory_order_release);
+    group->torque_guard_locked[arm_idx].store(false, std::memory_order_release);
+  }
   if (!channel_) return CallbackReturn::SUCCESS;
 
   using namespace openarmx::oribot_motor;
@@ -804,6 +823,8 @@ void ArmHardware::poll_arm_states() {
 void ArmHardware::observe_arm_faults() {
   std::array<FaultObservation, 8> obs{};
   const auto now_ns = steady_now_ns();
+  uint64_t max_valid_age_ns = 0;
+  int worst_reject_reason = 0;
   {
     std::lock_guard<std::mutex> lock(motor_health_mutex_);
     for (std::size_t i = 0; i < ARM_DOF; ++i) {
@@ -811,20 +832,30 @@ void ArmHardware::observe_arm_faults() {
       obs[i] = {s.present, s.pattern, s.fault, s.sequence,
                 (s.rx_ns > 0 && now_ns >= s.rx_ns) ? (now_ns - s.rx_ns) : UINT64_MAX};
       const auto accepted = last_valid_rx_steady_ns_[i];
-      obs[i].age_ns = std::max(
-          obs[i].age_ns,
-          (accepted > 0 && now_ns >= accepted) ? (now_ns - accepted) : UINT64_MAX);
+      const uint64_t valid_age =
+          (accepted > 0 && now_ns >= accepted) ? (now_ns - accepted) : UINT64_MAX;
+      max_valid_age_ns = std::max(max_valid_age_ns, valid_age);
+      if (last_reject_reason_[i] != 0 && worst_reject_reason == 0) {
+        worst_reject_reason = last_reject_reason_[i];
+      }
+      obs[i].age_ns = std::max(obs[i].age_ns, valid_age);
     }
   }
   // Index 7 (J8) is NOT controlled by ArmHardware — strictly decoupled!
   obs[7].present = false;
+
+  if (auto group = motor_fault_hold_.group()) {
+    const std::size_t arm_idx = (arm_prefix_ == "right_") ? 1 : 0;
+    group->arm_max_valid_age_ns[arm_idx].store(max_valid_age_ns, std::memory_order_release);
+    group->arm_last_reject_reason[arm_idx].store(worst_reject_reason, std::memory_order_release);
+  }
 
   openarmx_control_core::Seven q{}, dq{};
   for (std::size_t i = 0; i < ARM_DOF; ++i) {
     q[i] = pos_states_[i];
     dq[i] = vel_states_[i];
   }
-  motor_fault_hold_.observe(obs, q, dq, 0.0);
+  motor_fault_hold_.observe(obs, q, dq, 0.0, now_ns);
   if (motor_fault_hold_.paused()) {
     torque_guard_.motor_fault_pause();
   }
@@ -841,6 +872,20 @@ void ArmHardware::write_motor_fault_hold(double dt) {
     }
   }
   motor_fault_hold_.output(dt, q, v, tau, kp, kd);
+  // Keep exported command interfaces aligned with measured positions & zero velocity
+  // during pause so reactivated motion controllers never bumpless-handoff back to
+  // stale pre-fault commands on manual rearm.
+  for (std::size_t i = 0; i < ARM_DOF; ++i) {
+    if (std::isfinite(pos_states_[i])) {
+      pos_commands_[i] = pos_states_[i];
+    }
+    vel_commands_[i] = 0.0;
+    tau_commands_[i] = (control_mode_ == ControlMode::MIT &&
+                        motor_fault_hold_.command_allowed(i) &&
+                        std::isfinite(tau[i]))
+                           ? tau[i]
+                           : 0.0;
+  }
   {
     std::lock_guard<std::mutex> vlock(velocity_trace_mutex_);
     for (std::size_t i = 0; i < ARM_DOF; ++i) {
@@ -886,11 +931,13 @@ void ArmHardware::write_motor_fault_hold(double dt) {
 }
 
 void ArmHardware::suspend_faulted_controllers() {
-  const uint64_t epoch = motor_fault_hold_.pause_epoch();
-  if (logged_pause_epoch_ != epoch) {
+  auto group = motor_fault_hold_.group();
+  const uint64_t pause_ep = motor_fault_hold_.pause_epoch();
+  const uint64_t cleanup_fault_epoch = motor_fault_hold_.fault_epoch();
+  if (logged_pause_epoch_ != pause_ep) {
     pause_logged_ = false;
     transport_logged_ = false;
-    logged_pause_epoch_ = epoch;
+    logged_pause_epoch_ = pause_ep;
   }
   if (motor_fault_hold_.transport_failed() && !transport_logged_) {
     RCLCPP_ERROR(param_node_->get_logger(),
@@ -901,10 +948,17 @@ void ArmHardware::suspend_faulted_controllers() {
   }
   if (!pause_logged_) {
     RCLCPP_ERROR(param_node_->get_logger(),
-                 "MOTION PAUSED [%s]: %s; healthy motors attempt hold (delivery unconfirmed), "
+                 "MOTION PAUSED [%s]: %s (group=%s fault_epoch=%llu); "
+                 "healthy motors attempt hold (delivery unconfirmed), "
                  "faulted motors inhibited; no automatic resume/enable",
-                 arm_prefix_.c_str(), motor_fault_hold_.description().c_str());
+                 arm_prefix_.c_str(), motor_fault_hold_.description().c_str(),
+                 group ? group->group_id.c_str() : "none",
+                 static_cast<unsigned long long>(cleanup_fault_epoch));
     pause_logged_ = true;
+  }
+  // Never deactivate controllers while a group-level manual rearm transaction is active.
+  if (group && group->rearm_in_progress.load(std::memory_order_acquire)) {
+    return;
   }
   const auto now = std::chrono::steady_clock::now();
   if (!pause_list_client_ || !pause_switch_client_ || pause_cleanup_busy_ ||
@@ -917,51 +971,134 @@ void ArmHardware::suspend_faulted_controllers() {
                           "Motion remains blocked in hardware; controller-manager cleanup service unavailable");
     return;
   }
+
   pause_cleanup_busy_ = true;
+  if (group) {
+    group->pending_cleanup_ops.fetch_add(1, std::memory_order_acq_rel);
+  }
+  struct CleanupOpGuard {
+    ArmHardware* self;
+    std::shared_ptr<FaultPauseGroup> grp;
+    ~CleanupOpGuard() {
+      self->pause_cleanup_busy_ = false;
+      if (grp) {
+        grp->pending_cleanup_ops.fetch_sub(1, std::memory_order_acq_rel);
+      }
+    }
+  };
+  auto op_guard = std::make_shared<CleanupOpGuard>(CleanupOpGuard{this, group});
+
   using List = controller_manager_msgs::srv::ListControllers;
   using Switch = controller_manager_msgs::srv::SwitchController;
+  const std::size_t arm_idx = (arm_prefix_ == "right_") ? 1 : 0;
   pause_list_client_->async_send_request(
       std::make_shared<List::Request>(),
-      [this](rclcpp::Client<List>::SharedFuture future) {
-        auto request = std::make_shared<Switch::Request>();
-        for (const auto& controller : future.get()->controller) {
+      [this, group, cleanup_fault_epoch, arm_idx, op_guard](
+          rclcpp::Client<List>::SharedFuture future) {
+        // Fence stale async callback against unlock, newer fault epoch, or active rearm.
+        if (!motor_fault_hold_.paused() ||
+            motor_fault_hold_.fault_epoch() != cleanup_fault_epoch ||
+            (group && group->rearm_in_progress.load(std::memory_order_acquire))) {
+          return;
+        }
+        const auto list_resp = future.get();
+        if (!list_resp) {
+          return;
+        }
+        std::vector<std::string> active_arm_ctrls;
+        for (const auto& controller : list_resp->controller) {
           if (controller.state != "active") continue;
           bool owns = false;
           for (const auto& iface : controller.claimed_interfaces) {
             for (const auto& joint : joint_names_) {
               if (iface.compare(0, joint.size() + 1, joint + "/") == 0) {
                 owns = true;
+                break;
+              }
+            }
+            if (owns) break;
+          }
+          if (owns) active_arm_ctrls.push_back(controller.name);
+        }
+
+        if (group) {
+          std::lock_guard<std::mutex> lock(group->controller_mutex);
+          if (motor_fault_hold_.fault_epoch() != cleanup_fault_epoch) {
+            return;
+          }
+          if (group->snapshot_fault_epoch != cleanup_fault_epoch) {
+            group->snapshot_fault_epoch = cleanup_fault_epoch;
+            group->snapshot_captured = {false, false};
+            group->restore_target_controller = {};
+            group->restore_target_ambiguous = {false, false};
+            group->cleanup_history = {};
+            group->paused_controllers.clear();
+          }
+          // Capture the verified pre-fault restore target ONLY ONCE per arm per fault epoch.
+          if (!group->snapshot_captured[arm_idx]) {
+            group->snapshot_captured[arm_idx] = true;
+            if (active_arm_ctrls.size() == 1) {
+              group->restore_target_controller[arm_idx] = active_arm_ctrls[0];
+              group->restore_target_ambiguous[arm_idx] = false;
+            } else if (active_arm_ctrls.size() > 1) {
+              group->restore_target_controller[arm_idx].clear();
+              group->restore_target_ambiguous[arm_idx] = true;
+            } else {
+              group->restore_target_controller[arm_idx].clear();
+              group->restore_target_ambiguous[arm_idx] = false;
+            }
+            group->paused_controllers.clear();
+            for (std::size_t a = 0; a < 2; ++a) {
+              if (!group->restore_target_controller[a].empty()) {
+                group->paused_controllers.push_back(group->restore_target_controller[a]);
               }
             }
           }
-          if (owns) request->deactivate_controllers.push_back(controller.name);
-        }
-        if (request->deactivate_controllers.empty()) {
-          pause_cleanup_busy_ = false;
-          return;
-        }
-        if (auto group = motor_fault_hold_.group()) {
-          std::lock_guard<std::mutex> lock(group->controller_mutex);
-          for (const auto& name : request->deactivate_controllers) {
-            if (std::find(group->paused_controllers.begin(),
-                          group->paused_controllers.end(), name) ==
-                group->paused_controllers.end()) {
-              group->paused_controllers.push_back(name);
+          // Subsequent deactivations update ONLY cleanup_history, never the restore target!
+          for (const auto& name : active_arm_ctrls) {
+            auto& hist = group->cleanup_history[arm_idx];
+            if (std::find(hist.begin(), hist.end(), name) == hist.end()) {
+              hist.push_back(name);
             }
           }
         }
+
+        if (active_arm_ctrls.empty()) {
+          return;
+        }
+        auto request = std::make_shared<Switch::Request>();
+        request->deactivate_controllers = active_arm_ctrls;
         request->strictness = Switch::Request::BEST_EFFORT;
         request->timeout.sec = 1;
         pause_switch_client_->async_send_request(
             request,
-            [this](rclcpp::Client<Switch>::SharedFuture result) {
-              pause_cleanup_busy_ = false;
-              if (result.get()->ok) {
+            [this, group, cleanup_fault_epoch, active_arm_ctrls, op_guard](
+                rclcpp::Client<Switch>::SharedFuture result) {
+              const bool ok = result.get()->ok;
+              const bool stale =
+                  !motor_fault_hold_.paused() ||
+                  motor_fault_hold_.fault_epoch() != cleanup_fault_epoch;
+              std::string list_str;
+              for (const auto& n : active_arm_ctrls) {
+                if (!list_str.empty()) list_str += ",";
+                list_str += n;
+              }
+              if (ok) {
                 RCLCPP_WARN(param_node_->get_logger(),
-                            "Fault pause: motion controllers deactivated; hardware/state broadcaster remain active");
+                            "Fault pause [%s] (fault_epoch=%llu%s): deactivated [%s]; "
+                            "hardware/state broadcaster remain active",
+                            arm_prefix_.c_str(),
+                            static_cast<unsigned long long>(cleanup_fault_epoch),
+                            stale ? ", stale-callback" : "",
+                            list_str.c_str());
               } else {
                 RCLCPP_ERROR(param_node_->get_logger(),
-                             "Fault pause: controller cleanup failed; hardware hold remains latched, retrying");
+                             "Fault pause [%s] (fault_epoch=%llu%s): cleanup failed for [%s]; "
+                             "hardware hold remains latched",
+                             arm_prefix_.c_str(),
+                             static_cast<unsigned long long>(cleanup_fault_epoch),
+                             stale ? ", stale-callback" : "",
+                             list_str.c_str());
               }
             });
       });
@@ -1100,9 +1237,11 @@ hardware_interface::return_type ArmHardware::read(
       if (std::isfinite(temp) && temp >= -40.0 && temp <= 150.0) {
         last_valid_temperature_states_[i] = temp;
       }
+      last_reject_reason_[i] = 0;
       state_initialized_[i] = true;
     } else {
       ++rejected_state_counts_[i];
+      last_reject_reason_[i] = reason;
       pos_states_[i] = last_valid_pos_states_[i];
       vel_states_[i] = last_valid_vel_states_[i];
       tau_states_[i] = last_valid_tau_states_[i];
@@ -1161,6 +1300,14 @@ hardware_interface::return_type ArmHardware::read(
         sample.fault[i] = arm_motors[i]->has_error();
       }
       torque_guard_.observe(sample, TorqueGuardRuntime::steady(), motor_fault_hold_.paused());
+      if (auto group = motor_fault_hold_.group()) {
+        const std::size_t arm_idx = (arm_prefix_ == "right_") ? 1 : 0;
+        group->torque_guard_locked[arm_idx].store(
+            torque_guard_.state_interface == 7.0, std::memory_order_release);
+      }
+    } else if (auto group = motor_fault_hold_.group()) {
+      const std::size_t arm_idx = (arm_prefix_ == "right_") ? 1 : 0;
+      group->torque_guard_locked[arm_idx].store(false, std::memory_order_release);
     }
   }
 
@@ -1727,6 +1874,40 @@ void ArmHardware::publish_safety_alert() {
     }
   }
 
+  auto group = motor_fault_hold_.group();
+  const std::string group_id = group ? group->group_id : "none";
+  const uint64_t f_epoch = motor_fault_hold_.fault_epoch();
+  const uint64_t p_epoch = motor_fault_hold_.pause_epoch();
+  const bool rearming = group && group->rearm_in_progress.load(std::memory_order_acquire);
+  const bool group_ready =
+      motor_fault_hold_.group_ready_for_rearm(now, 500000000ULL, /*require_active=*/true);
+  std::string configured_arms;
+  std::string restore_target = "none";
+  if (group) {
+    if (group->arm_configured[0].load(std::memory_order_acquire)) configured_arms += "left";
+    if (group->arm_configured[1].load(std::memory_order_acquire)) {
+      if (!configured_arms.empty()) configured_arms += ",";
+      configured_arms += "right";
+    }
+    const std::size_t arm_idx = (arm_prefix_ == "right_") ? 1 : 0;
+    std::lock_guard<std::mutex> lock(group->controller_mutex);
+    if (group->restore_target_ambiguous[arm_idx]) {
+      restore_target = "ambiguous";
+    } else if (!group->restore_target_controller[arm_idx].empty()) {
+      restore_target = group->restore_target_controller[arm_idx];
+    }
+  }
+  if (configured_arms.empty()) configured_arms = "none";
+
+  const std::string meta =
+      " group=" + group_id +
+      " fault_epoch=" + std::to_string(f_epoch) +
+      " pause_epoch=" + std::to_string(p_epoch) +
+      " rearm=" + std::string(rearming ? "IN_PROGRESS" : "IDLE") +
+      " group_ready=" + std::string(group_ready ? "1" : "0") +
+      " configured_arms=" + configured_arms +
+      " restore_target=" + restore_target;
+
   if (motor_fault_hold_.paused()) {
     suspend_faulted_controllers();
     std::string inhibited_list;
@@ -1739,7 +1920,7 @@ void ArmHardware::publish_safety_alert() {
     message.data = "MOTION_PAUSED arm=" + arm_prefix_ + " " +
                    motor_fault_hold_.description() +
                    " healthy_motors=HOLD_ATTEMPT delivery=UNCONFIRMED inhibited=" +
-                   inhibited_list + " motors=" + motor_faults;
+                   inhibited_list + meta + " motors=" + motor_faults;
   } else if (safety_fault_active_.load(std::memory_order_acquire)) {
     std::string reason;
     {
@@ -1747,12 +1928,12 @@ void ArmHardware::publish_safety_alert() {
       reason = safety_fault_reason_;
     }
     message.data = "FAULT_LATCHED arm=" + arm_prefix_ + " reason=" + reason +
-                   " motors=" + motor_faults;
+                   meta + " motors=" + motor_faults;
   } else if (!health_faults.empty()) {
     message.data = "MOTOR_HEALTH_FAULT arm=" + arm_prefix_ + " reason=" + health_faults +
-                   " motors=" + motor_faults;
+                   meta + " motors=" + motor_faults;
   } else {
-    message.data = "OK arm=" + arm_prefix_ + " motors=" + motor_faults;
+    message.data = "OK arm=" + arm_prefix_ + meta + " motors=" + motor_faults;
   }
   safety_alert_publisher_->publish(message);
 }
@@ -2117,69 +2298,321 @@ void ArmHardware::motor_parameter_directory_callback(
       "reviewed J1..J7 catalog; internal-loop write caps are provisional and must be verified by CAN readback before motion";
 }
 
-bool ArmHardware::rearm_motion_controllers(std::string& message) {
-  auto switch_client = rearm_switch_client_ ? rearm_switch_client_ : pause_switch_client_;
-  if (!switch_client || !switch_client->service_is_ready()) {
+bool ArmHardware::query_controllers_sync(
+    std::vector<ControllerSnapshot>& out, std::string& error,
+    std::chrono::milliseconds timeout) {
+  out.clear();
+  if (!rearm_client_node_ || !rearm_list_client_) {
+    error = "controller_manager list_controllers 客户端未初始化";
+    return false;
+  }
+  if (!rearm_list_client_->wait_for_service(std::chrono::milliseconds(500))) {
+    error = "controller_manager list_controllers 服务尚未就绪";
+    return false;
+  }
+  using List = controller_manager_msgs::srv::ListControllers;
+  auto future = rearm_list_client_->async_send_request(std::make_shared<List::Request>());
+  const auto status = rclcpp::spin_until_future_complete(rearm_client_node_, future, timeout);
+  if (status != rclcpp::FutureReturnCode::SUCCESS) {
+    error = "查询 controller_manager 控制器列表超时";
+    return false;
+  }
+  const auto resp = future.get();
+  if (!resp) {
+    error = "查询 controller_manager 控制器列表返回空响应";
+    return false;
+  }
+  out.reserve(resp->controller.size());
+  for (const auto& c : resp->controller) {
+    ControllerSnapshot snap;
+    snap.name = c.name;
+    snap.state = c.state;
+    snap.type = c.type;
+    snap.claimed_interfaces = c.claimed_interfaces;
+    snap.required_command_interfaces = c.required_command_interfaces;
+    out.push_back(std::move(snap));
+  }
+  return true;
+}
+
+void ArmHardware::rollback_group_arm_controllers_sync(
+    const std::array<bool, 2>& arm_configured,
+    const std::array<std::vector<std::string>, 2>& arm_joints) {
+  if (!rearm_client_node_ || !rearm_switch_client_ || !rearm_list_client_) return;
+  std::vector<ControllerSnapshot> current;
+  std::string err;
+  if (!query_controllers_sync(current, err, std::chrono::milliseconds(800))) {
+    return;
+  }
+  std::vector<std::string> to_deactivate;
+  for (const auto& ctrl : current) {
+    if (ctrl.state != "active") continue;
+    bool owns_arm = false;
+    for (std::size_t a = 0; a < 2; ++a) {
+      if (!arm_configured[a]) continue;
+      if (controller_claims_any_joint(ctrl, arm_joints[a])) {
+        owns_arm = true;
+        break;
+      }
+    }
+    if (owns_arm) {
+      to_deactivate.push_back(ctrl.name);
+    }
+  }
+  if (to_deactivate.empty()) return;
+  if (!rearm_switch_client_->service_is_ready()) return;
+  using Switch = controller_manager_msgs::srv::SwitchController;
+  auto req = std::make_shared<Switch::Request>();
+  req->deactivate_controllers = to_deactivate;
+  req->strictness = Switch::Request::BEST_EFFORT;
+  req->timeout.sec = 1;
+  auto future = rearm_switch_client_->async_send_request(req);
+  (void)rclcpp::spin_until_future_complete(
+      rearm_client_node_, future, std::chrono::milliseconds(1000));
+}
+
+bool ArmHardware::rearm_motion_controllers(uint64_t request_id, std::string& message) {
+  auto group = motor_fault_hold_.group();
+  if (!group) {
+    message = "暂停组未初始化";
+    return false;
+  }
+  if (!rearm_client_node_ || !rearm_list_client_ || !rearm_switch_client_) {
+    message = "controller_manager 同步恢复客户端未初始化，拒绝未核验的异步恢复";
+    return false;
+  }
+
+  const uint64_t target_fault_epoch = motor_fault_hold_.fault_epoch();
+  auto fmt_age = [](uint64_t ns) -> double {
+    return (ns == UINT64_MAX) ? -1.0 : (static_cast<double>(ns) * 1e-6);
+  };
+  auto join_vec = [](const std::vector<std::string>& v) -> std::string {
+    if (v.empty()) return "none";
+    std::string s;
+    for (const auto& x : v) {
+      if (!s.empty()) s += ",";
+      s += x;
+    }
+    return s;
+  };
+
+  // 1. Wait briefly for any in-flight pause cleanup RPC to settle before planning.
+  const auto cleanup_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+  while (group->pending_cleanup_ops.load(std::memory_order_acquire) > 0) {
+    if (std::chrono::steady_clock::now() >= cleanup_deadline) {
+      message = "等待故障期控制器清理完成超时，全局锁存保持";
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+
+  // 2. Verify services & full per-arm preflight conditions at current fault_epoch.
+  if (!rearm_switch_client_->wait_for_service(std::chrono::milliseconds(500)) ||
+      !rearm_list_client_->wait_for_service(std::chrono::milliseconds(500))) {
     message = "controller_manager 重新布防服务尚未就绪";
     return false;
   }
-  std::vector<std::string> controllers;
-  if (auto group = motor_fault_hold_.group()) {
-    std::lock_guard<std::mutex> lock(group->controller_mutex);
-    controllers = group->paused_controllers;
-  }
-  if (controllers.empty()) {
-    message = "没有记录到被故障暂停的运动控制器，请手动检查 controller_manager";
+  if (motor_fault_hold_.fault_epoch() != target_fault_epoch) {
+    message = "恢复检查期间发生新的故障事件，全局锁存保持";
     return false;
   }
-  using Switch = controller_manager_msgs::srv::SwitchController;
-  auto req = std::make_shared<Switch::Request>();
-  req->activate_controllers = controllers;
-  req->strictness = Switch::Request::BEST_EFFORT;
-  req->activate_asap = true;
-  req->timeout.sec = 2;
+  std::string preflight_err;
+  if (!motor_fault_hold_.group_ready_for_rearm(
+          steady_now_ns(), 500000000ULL, /*require_active=*/true, &preflight_err)) {
+    message = "恢复条件不满足（" + preflight_err + "），全局锁存保持";
+    return false;
+  }
 
-  auto apply_success = [this](bool ok, std::string& out_msg) -> bool {
-    auto group = motor_fault_hold_.group();
-    if (!ok) {
-      out_msg = "controller_manager 拒绝重新激活运动控制器，全局锁存保持";
-      return false;
-    }
-    if (!group || !motor_fault_hold_.group_ready_for_rearm() ||
-        motor_fault_hold_.transport_failed()) {
-      out_msg = "控制器激活期间电机或 CAN 状态不再满足就绪条件，全局锁存保持";
-      return false;
-    }
-    motor_fault_hold_.mark_all_motors_recovered();
-    motor_fault_hold_.clear_global_pause();
-    pause_logged_ = false;
-    transport_logged_ = false;
-    logged_pause_epoch_ = motor_fault_hold_.pause_epoch();
-    {
-      std::lock_guard<std::mutex> lock(group->controller_mutex);
-      group->paused_controllers.clear();
-    }
-    publish_safety_alert();
-    RCLCPP_WARN(param_node_->get_logger(),
-                "manual global motion re-arm succeeded; old trajectories remain discarded");
-    return true;
-  };
+  // 3. Query real controller_manager state & snapshot per-arm restore metadata.
+  std::vector<ControllerSnapshot> before_ctrls;
+  std::string list_err;
+  if (!query_controllers_sync(before_ctrls, list_err, std::chrono::milliseconds(1500))) {
+    message = list_err + "，全局锁存保持";
+    return false;
+  }
 
-  if (rearm_client_node_ && rearm_switch_client_) {
+  std::array<bool, 2> arm_configured{
+      group->arm_configured[0].load(std::memory_order_acquire),
+      group->arm_configured[1].load(std::memory_order_acquire)};
+  std::array<std::vector<std::string>, 2> arm_joints{};
+  std::array<bool, 2> snap_captured{false, false};
+  std::array<std::string, 2> snap_targets{};
+  std::array<bool, 2> snap_ambiguous{false, false};
+  {
+    std::lock_guard<std::mutex> lock(group->controller_mutex);
+    arm_joints = group->arm_joint_names;
+    if (group->snapshot_fault_epoch == target_fault_epoch) {
+      snap_captured = group->snapshot_captured;
+      snap_targets = group->restore_target_controller;
+      snap_ambiguous = group->restore_target_ambiguous;
+    }
+  }
+
+  // 4. Plan conflict-free single-controller-per-arm STRICT switch.
+  const RearmPlan plan = plan_group_rearm(
+      arm_configured, arm_joints, snap_captured, snap_targets, snap_ambiguous, before_ctrls);
+  if (!plan.ok) {
+    RCLCPP_ERROR(
+        param_node_->get_logger(),
+        "REARM_AUDIT group=%s req=%llu src=%s fault_epoch=%llu result=PLAN_REJECTED "
+        "active_before=[%s] reason=\"%s\" paused=1",
+        group->group_id.c_str(), static_cast<unsigned long long>(request_id),
+        arm_prefix_.c_str(), static_cast<unsigned long long>(target_fault_epoch),
+        join_vec(plan.active_arm_controllers_before).c_str(), plan.error.c_str());
+    message = plan.error;
+    return false;
+  }
+
+  // Re-check fault epoch & readiness immediately before invoking SwitchController.
+  if (motor_fault_hold_.fault_epoch() != target_fault_epoch ||
+      !motor_fault_hold_.group_ready_for_rearm(
+          steady_now_ns(), 500000000ULL, /*require_active=*/true, &preflight_err)) {
+    message = "切换前状态已变化（" + preflight_err + "），取消重新布防并保持全局锁存";
+    return false;
+  }
+
+  // 5. Execute STRICT diff-only switch (only if state differs from target).
+  bool switch_ok = true;
+  if (!plan.activate_controllers.empty() || !plan.deactivate_controllers.empty()) {
+    using Switch = controller_manager_msgs::srv::SwitchController;
+    auto req = std::make_shared<Switch::Request>();
+    req->activate_controllers = plan.activate_controllers;
+    req->deactivate_controllers = plan.deactivate_controllers;
+    req->strictness = Switch::Request::STRICT;
+    req->activate_asap = true;
+    req->timeout.sec = 2;
+
     auto future = rearm_switch_client_->async_send_request(req);
     const auto status = rclcpp::spin_until_future_complete(
         rearm_client_node_, future, std::chrono::seconds(2));
     if (status != rclcpp::FutureReturnCode::SUCCESS) {
-      message = "等待 controller_manager 激活运动控制器超时，全局锁存保持";
+      rollback_group_arm_controllers_sync(arm_configured, arm_joints);
+      RCLCPP_ERROR(
+          param_node_->get_logger(),
+          "REARM_AUDIT group=%s req=%llu src=%s fault_epoch=%llu result=SWITCH_TIMEOUT "
+          "act=[%s] deact=[%s] paused=1",
+          group->group_id.c_str(), static_cast<unsigned long long>(request_id),
+          arm_prefix_.c_str(), static_cast<unsigned long long>(target_fault_epoch),
+          join_vec(plan.activate_controllers).c_str(),
+          join_vec(plan.deactivate_controllers).c_str());
+      message = "等待 controller_manager STRICT 切换超时，已清理并保持全局锁存";
       return false;
     }
-    return apply_success(future.get()->ok, message);
+    const auto resp = future.get();
+    switch_ok = resp && resp->ok;
+    if (!switch_ok) {
+      rollback_group_arm_controllers_sync(arm_configured, arm_joints);
+      RCLCPP_ERROR(
+          param_node_->get_logger(),
+          "REARM_AUDIT group=%s req=%llu src=%s fault_epoch=%llu result=SWITCH_REJECTED "
+          "act=[%s] deact=[%s] paused=1",
+          group->group_id.c_str(), static_cast<unsigned long long>(request_id),
+          arm_prefix_.c_str(), static_cast<unsigned long long>(target_fault_epoch),
+          join_vec(plan.activate_controllers).c_str(),
+          join_vec(plan.deactivate_controllers).c_str());
+      message = "controller_manager 拒绝 STRICT 激活目标运动控制器，已清理并保持全局锁存";
+      return false;
+    }
   }
-  pause_switch_client_->async_send_request(
-      req, [apply_success](rclcpp::Client<Switch>::SharedFuture future) {
-        std::string ignored;
-        apply_success(future.get()->ok, ignored);
-      });
+
+  // 6. Post-switch verification: re-query list_controllers and confirm unique interface ownership.
+  std::vector<ControllerSnapshot> after_ctrls;
+  if (!query_controllers_sync(after_ctrls, list_err, std::chrono::milliseconds(1500))) {
+    rollback_group_arm_controllers_sync(arm_configured, arm_joints);
+    message = "切换后复核控制器状态失败（" + list_err + "），已回滚并保持全局锁存";
+    return false;
+  }
+  const RearmVerification ver = verify_group_rearm_post_state(
+      arm_configured, arm_joints, plan.target_controller, after_ctrls);
+  if (!ver.ok) {
+    rollback_group_arm_controllers_sync(arm_configured, arm_joints);
+    RCLCPP_ERROR(
+        param_node_->get_logger(),
+        "REARM_AUDIT group=%s req=%llu src=%s fault_epoch=%llu result=VERIFY_FAILED "
+        "reason=\"%s\" paused=1",
+        group->group_id.c_str(), static_cast<unsigned long long>(request_id),
+        arm_prefix_.c_str(), static_cast<unsigned long long>(target_fault_epoch),
+        ver.error.c_str());
+    message = "切换后接口归属复核失败：" + ver.error + "；已回滚并保持全局锁存";
+    return false;
+  }
+
+  // 7. Re-check health & fault_epoch, then commit release on RT cycle boundary.
+  if (motor_fault_hold_.fault_epoch() != target_fault_epoch ||
+      !motor_fault_hold_.group_ready_for_rearm(
+          steady_now_ns(), 500000000ULL, /*require_active=*/true, &preflight_err)) {
+    rollback_group_arm_controllers_sync(arm_configured, arm_joints);
+    message = "控制器激活期间电机或 CAN 状态不再满足就绪条件（" + preflight_err + "），已回滚并保持全局锁存";
+    return false;
+  }
+
+  if (!motor_fault_hold_.request_rt_release(target_fault_epoch)) {
+    rollback_group_arm_controllers_sync(arm_configured, arm_joints);
+    message = "申请实时边界解锁失败（期间可能出现新故障），已回滚并保持全局锁存";
+    return false;
+  }
+
+  const auto release_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+  while (motor_fault_hold_.paused()) {
+    if (motor_fault_hold_.fault_epoch() != target_fault_epoch ||
+        group->requested_release_fault_epoch.load(std::memory_order_acquire) == 0) {
+      break;
+    }
+    if (std::chrono::steady_clock::now() >= release_deadline) {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+
+  if (motor_fault_hold_.paused() || motor_fault_hold_.fault_epoch() != target_fault_epoch) {
+    motor_fault_hold_.cancel_rt_release();
+    rollback_group_arm_controllers_sync(arm_configured, arm_joints);
+    RCLCPP_ERROR(
+        param_node_->get_logger(),
+        "REARM_AUDIT group=%s req=%llu src=%s fault_epoch=%llu->%llu result=RT_RELEASE_FAILED paused=%d",
+        group->group_id.c_str(), static_cast<unsigned long long>(request_id),
+        arm_prefix_.c_str(), static_cast<unsigned long long>(target_fault_epoch),
+        static_cast<unsigned long long>(motor_fault_hold_.fault_epoch()),
+        motor_fault_hold_.paused() ? 1 : 0);
+    message = "实时控制周期边界确认超时或期间发生新故障，已回滚并保持全局锁存";
+    return false;
+  }
+
+  // 8. Clear completed pause snapshot metadata and emit full structured audit log.
+  {
+    std::lock_guard<std::mutex> lock(group->controller_mutex);
+    if (group->snapshot_fault_epoch == target_fault_epoch) {
+      group->snapshot_captured = {false, false};
+      group->restore_target_controller = {};
+      group->restore_target_ambiguous = {false, false};
+      group->cleanup_history = {};
+      group->paused_controllers.clear();
+    }
+  }
+
+  RCLCPP_WARN(
+      param_node_->get_logger(),
+      "REARM_AUDIT group=%s req=%llu src=%s fault_epoch=%llu pause_epoch=%llu result=SUCCEEDED "
+      "left_age_ms=%.1f(valid=%.1f,rej=%d) right_age_ms=%.1f(valid=%.1f,rej=%d) "
+      "active_before=[%s] act=[%s] deact=[%s] verified=[%s] paused=0",
+      group->group_id.c_str(), static_cast<unsigned long long>(request_id),
+      arm_prefix_.c_str(), static_cast<unsigned long long>(target_fault_epoch),
+      static_cast<unsigned long long>(motor_fault_hold_.pause_epoch()),
+      fmt_age(group->arm_max_feedback_age_ns[0].load(std::memory_order_acquire)),
+      fmt_age(group->arm_max_valid_age_ns[0].load(std::memory_order_acquire)),
+      group->arm_last_reject_reason[0].load(std::memory_order_acquire),
+      fmt_age(group->arm_max_feedback_age_ns[1].load(std::memory_order_acquire)),
+      fmt_age(group->arm_max_valid_age_ns[1].load(std::memory_order_acquire)),
+      group->arm_last_reject_reason[1].load(std::memory_order_acquire),
+      join_vec(plan.active_arm_controllers_before).c_str(),
+      join_vec(plan.activate_controllers).c_str(),
+      join_vec(plan.deactivate_controllers).c_str(),
+      ver.summary.c_str());
+
+  const bool any_fallback = plan.used_standby_fallback[0] || plan.used_standby_fallback[1];
+  message = "重新布防成功（" + ver.summary + "）" +
+            (any_fallback ? "；已安全切至待命保持模式，旧轨迹已丢弃，请提交新的运动目标"
+                          : "；已核实接口归属唯一并清除全局锁存，请提交新的运动目标");
   return true;
 }
 
@@ -2207,30 +2640,45 @@ void ArmHardware::recover_motor_callback(
       response->message = "硬件未处于 active 状态，拒绝重新布防";
       return;
     }
+    auto group = motor_fault_hold_.group();
+    if (!group) {
+      response->message = "暂停组未初始化，拒绝重新布防";
+      return;
+    }
     if (!motor_fault_hold_.paused()) {
-      response->success = response->verified = true;
-      response->message = "当前没有全局运动锁存";
+      response->success = true;
+      response->verified = false;
+      response->message = "当前没有全局运动锁存，无需解锁（未执行控制器核验）";
       return;
     }
-    if (!motor_fault_hold_.group_ready_for_rearm()) {
-      response->message = "已配置手臂尚未同时收到新鲜、无故障、运行中的电机反馈";
+
+    // Group-level single-flight lock: at most one rearm transaction active per group.
+    bool expected_in_progress = false;
+    if (!group->rearm_in_progress.compare_exchange_strong(
+            expected_in_progress, true, std::memory_order_acq_rel)) {
+      response->message = "同暂停组已有恢复请求正在执行，请等待本次结果";
       return;
     }
-    if (motor_fault_hold_.transport_failed()) {
-      response->message = "CAN 发送失败锁存仍存在，请检查 CAN 通道并重启控制栈";
-      return;
-    }
-    if (torque_guard_.enabled() && torque_guard_.state_interface == 7.0) {
-      response->message = "扭矩保护处于异常锁定状态，无法在线重新布防，请重启控制栈";
-      return;
-    }
+    const uint64_t req_id =
+        group->rearm_request_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
+    struct RearmGuard {
+      ArmHardware* self;
+      std::shared_ptr<FaultPauseGroup> grp;
+      ~RearmGuard() {
+        grp->rearm_in_progress.store(false, std::memory_order_release);
+        self->publish_safety_alert();
+      }
+    } rearm_guard{this, group};
+
+    publish_safety_alert();  // Advertise rearm=IN_PROGRESS immediately to mux & UI.
+
     std::string msg;
-    if (!rearm_motion_controllers(msg)) {
+    if (!rearm_motion_controllers(req_id, msg)) {
       response->message = msg;
       return;
     }
     response->success = response->verified = true;
-    response->message = "重新布防成功；运动控制器已重新激活并清除全局锁存，请提交新的运动目标";
+    response->message = msg;
     return;
   }
 

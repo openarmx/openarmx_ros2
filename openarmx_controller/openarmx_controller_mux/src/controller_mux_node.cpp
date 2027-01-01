@@ -138,6 +138,11 @@ ControllerMuxNode::ControllerMuxNode(const rclcpp::NodeOptions &options)
   readiness_wait_ms_ = declare_parameter<int>("readiness_wait_ms", 40);
   enable_raw_ctc_topic_trigger_ = declare_parameter<bool>(
       "enable_raw_ctc_topic_trigger", control_mode_ == ControlMode::CSP);
+  require_hardware_safety_gate_ = declare_parameter<bool>(
+      "require_hardware_safety_gate", true);
+  safety_alert_topic_ = declare_parameter<std::string>(
+      "safety_alert_topic", "openarmx_" + arm_ + "_hardware_params/safety_alert");
+  safety_alert_timeout_s_ = declare_parameter<double>("safety_alert_timeout_s", 0.8);
 
   if (!std::isfinite(idle_release_s_) || idle_release_s_ < 0.02 || idle_release_s_ > 10.0) {
     throw std::runtime_error("idle_release_s must be in [0.02, 10.0]");
@@ -149,6 +154,10 @@ ControllerMuxNode::ControllerMuxNode(const rclcpp::NodeOptions &options)
       pending_goal_timeout_s_ > 30.0) {
     throw std::runtime_error("pending_goal_timeout_s must be in [0.2, 30.0]");
   }
+  if (!std::isfinite(safety_alert_timeout_s_)) {
+    safety_alert_timeout_s_ = 0.8;
+  }
+  safety_alert_timeout_s_ = std::clamp(safety_alert_timeout_s_, 0.2, 5.0);
   readiness_wait_ms_ = std::clamp(readiness_wait_ms_, 4, 500);
 
   MuxConfig cfg;
@@ -159,6 +168,7 @@ ControllerMuxNode::ControllerMuxNode(const rclcpp::NodeOptions &options)
   cfg.joint_trajectory_controller = jtc_backend_ctrl_;
   cfg.cartesian_trajectory_controller = ctc_backend_ctrl_;
   cfg.idle_release_s = idle_release_s_;
+  cfg.require_hardware_safety_gate = require_hardware_safety_gate_;
   sm_ = std::make_unique<MuxStateMachine>(cfg);
 
   // Separate callback groups so service responses and readiness ticks never deadlock
@@ -514,7 +524,15 @@ ControllerMuxNode::ControllerMuxNode(const rclcpp::NodeOptions &options)
         action_cb_group_);
   }
 
-  // Standby TF2 current_pose feed while cartesian_controller is INACTIVE
+  // Hardware safety_alert gate subscription (RELIABLE + TRANSIENT_LOCAL)
+  if (!safety_alert_topic_.empty()) {
+    safety_alert_sub_ = create_subscription<std_msgs::msg::String>(
+        safety_alert_topic_, rclcpp::QoS(1).reliable().transient_local(),
+        [this](std_msgs::msg::String::ConstSharedPtr msg) { handle_safety_alert(msg); },
+        monitor_opts);
+  }
+
+  // Standby TF2 current_pose feed while cartesian_controller is INACTIVE or hardware paused
   if (!cartesian_ctrl_.empty() && !base_frame_.empty() && !tip_frame_.empty()) {
     tf_buffer_ = std::make_unique<tf2_ros::Buffer>(get_clock());
     tf_listener_ = std::make_unique<tf2_ros::TransformListener>(*tf_buffer_, this, false);
@@ -532,6 +550,7 @@ ControllerMuxNode::ControllerMuxNode(const rclcpp::NodeOptions &options)
   status_timer_ = create_wall_timer(
       std::chrono::milliseconds(100),
       [this]() {
+        check_safety_alert_freshness();
         reap_stale_pending_goals();
         reap_finished_workers();
         publish_status();
@@ -541,9 +560,12 @@ ControllerMuxNode::ControllerMuxNode(const rclcpp::NodeOptions &options)
   publish_status();
   RCLCPP_INFO(
       get_logger(),
-      "OpenArmX C++ ControllerMux ready [arm=%s, mode=%s, active=%s, jtc_backend=%s, ctc_backend=%s, idle=%.2fs]",
+      "OpenArmX C++ ControllerMux ready [arm=%s, mode=%s, active=%s, jtc_backend=%s, "
+      "ctc_backend=%s, idle=%.2fs, hw_gate=%s, safety_topic=%s]",
       arm_.c_str(), control_mode_name(control_mode_), initial_active.c_str(),
-      jtc_backend_ctrl_.c_str(), ctc_backend_ctrl_.c_str(), idle_release_s_);
+      jtc_backend_ctrl_.c_str(), ctc_backend_ctrl_.c_str(), idle_release_s_,
+      require_hardware_safety_gate_ ? "required" : "optional",
+      safety_alert_topic_.c_str());
 }
 
 ControllerMuxNode::~ControllerMuxNode() {
@@ -605,7 +627,7 @@ bool ControllerMuxNode::query_managed_active_controllers(
   }
   auto req = std::make_shared<controller_manager_msgs::srv::ListControllers::Request>();
   auto future = list_client_->async_send_request(req);
-  if (future.wait_for(std::chrono::milliseconds(500)) != std::future_status::ready) {
+  if (future.wait_for(std::chrono::milliseconds(1000)) != std::future_status::ready) {
     return false;
   }
   const auto resp = future.get();
@@ -630,12 +652,195 @@ bool ControllerMuxNode::query_managed_active_controllers(
   return true;
 }
 
+bool ControllerMuxNode::is_gate_open_at_epoch(uint64_t expected_gate_epoch) const {
+  std::lock_guard<std::mutex> lock(sm_mutex_);
+  return sm_->is_hardware_open() && sm_->gate_epoch() == expected_gate_epoch;
+}
+
+void ControllerMuxNode::clear_pending_rt_buffers() {
+  std::lock_guard<std::mutex> lock(pending_msg_mutex_);
+  latest_fwd_cmd_.reset();
+  latest_fwd_ref_.reset();
+  latest_fwd_mit_full_.reset();
+  latest_cart_pose_.reset();
+  latest_cart_twist_.reset();
+  latest_cart_wrench_.reset();
+  latest_raw_ctc_.reset();
+}
+
+void ControllerMuxNode::cancel_active_backend_actions() {
+  JointClientGoalHandle::SharedPtr j_goal;
+  CartClientGoalHandle::SharedPtr c_goal;
+  {
+    std::lock_guard<std::mutex> lock(active_action_mutex_);
+    j_goal = active_joint_backend_goal_;
+    c_goal = active_cart_backend_goal_;
+  }
+  if (j_goal && joint_action_client_) {
+    try {
+      (void)joint_action_client_->async_cancel_goal(j_goal);
+    } catch (...) {
+    }
+  }
+  if (c_goal && cart_action_client_) {
+    try {
+      (void)cart_action_client_->async_cancel_goal(c_goal);
+    } catch (...) {
+    }
+  }
+  {
+    std::lock_guard<std::mutex> plock(pending_goal_mutex_);
+    pending_joint_goals_.clear();
+    pending_cart_goals_.clear();
+  }
+}
+
+void ControllerMuxNode::handle_hardware_blocked(HardwareGateState state,
+                                                const std::string &reason) {
+  bool changed = false;
+  {
+    std::lock_guard<std::mutex> lock(sm_mutex_);
+    changed = sm_->on_hardware_blocked(state, reason);
+  }
+  clear_pending_rt_buffers();
+  cancel_active_backend_actions();
+  ready_cv_.notify_all();
+  if (changed) {
+    RCLCPP_WARN(get_logger(),
+                "[%s] ControllerMux gate -> %s (%s); cleared cached active controller and pending inputs",
+                arm_.c_str(), hardware_gate_name(state), reason.c_str());
+    publish_status();
+  }
+}
+
+void ControllerMuxNode::handle_safety_alert(const std_msgs::msg::String::ConstSharedPtr &msg) {
+  if (!msg) {
+    return;
+  }
+  const double now_s = steady_now_s();
+  last_safety_msg_steady_s_.store(now_s, std::memory_order_release);
+  safety_msg_received_.store(true, std::memory_order_release);
+
+  const std::string &data = msg->data;
+  const bool is_rearming = (data.find("rearm=IN_PROGRESS") != std::string::npos);
+
+  if (data.rfind("MOTION_PAUSED", 0) == 0 || data.rfind("FAULT_LATCHED", 0) == 0 ||
+      data.rfind("MOTOR_HEALTH_FAULT", 0) == 0) {
+    handle_hardware_blocked(
+        is_rearming ? HardwareGateState::REARMING : HardwareGateState::PAUSED, data);
+    return;
+  }
+
+  if (data.rfind("OK", 0) == 0) {
+    if (is_rearming) {
+      handle_hardware_blocked(HardwareGateState::REARMING, "hardware rearm in progress");
+      return;
+    }
+    bool need_resync = false;
+    uint64_t epoch = 0;
+    {
+      std::lock_guard<std::mutex> lock(sm_mutex_);
+      need_resync = sm_->on_hardware_ok();
+      epoch = sm_->gate_epoch();
+    }
+    if (need_resync) {
+      clear_pending_rt_buffers();
+      publish_status();
+      trigger_post_unlock_resync(epoch);
+    }
+    return;
+  }
+
+  // Unrecognized alert state on a gated system -> fail closed.
+  if (require_hardware_safety_gate_) {
+    handle_hardware_blocked(HardwareGateState::UNKNOWN, "unrecognized safety_alert: " + data);
+  }
+}
+
+void ControllerMuxNode::check_safety_alert_freshness() {
+  if (require_hardware_safety_gate_) {
+    const double now_s = steady_now_s();
+    const bool got_any = safety_msg_received_.load(std::memory_order_acquire);
+    const double last_s = last_safety_msg_steady_s_.load(std::memory_order_acquire);
+    if (!got_any || (now_s - last_s) > safety_alert_timeout_s_) {
+      handle_hardware_blocked(
+          HardwareGateState::UNKNOWN,
+          got_any ? "hardware safety_alert stream stale" : "waiting for hardware safety_alert");
+      return;
+    }
+  }
+
+  // Retry post-unlock resync (or desync recovery) whenever we are awaiting controller verification.
+  bool should_retry_resync = false;
+  uint64_t epoch = 0;
+  {
+    std::lock_guard<std::mutex> lock(sm_mutex_);
+    if (sm_->hw_gate() == HardwareGateState::NEEDS_RESYNC) {
+      should_retry_resync = true;
+      epoch = sm_->gate_epoch();
+    }
+  }
+  if (should_retry_resync) {
+    trigger_post_unlock_resync(epoch);
+  }
+}
+
+void ControllerMuxNode::trigger_post_unlock_resync(uint64_t expected_gate_epoch) {
+  bool expected = false;
+  if (!resync_in_flight_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+    return;
+  }
+  launch_worker([this, expected_gate_epoch]() {
+    ScopeExit clear_flag{[this]() {
+      resync_in_flight_.store(false, std::memory_order_release);
+    }};
+
+    std::vector<std::string> active_managed;
+    bool dummy = false;
+    if (!query_managed_active_controllers("", active_managed, dummy)) {
+      return;
+    }
+
+    if (active_managed.size() > 1) {
+      std::string list;
+      for (const auto &n : active_managed) {
+        if (!list.empty()) list += ", ";
+        list += n;
+      }
+      RCLCPP_ERROR(get_logger(),
+                   "[%s] Post-unlock resync detected conflicting active controllers [%s]; gate remains blocked",
+                   arm_.c_str(), list.c_str());
+      return;
+    }
+
+    const std::string verified = active_managed.empty() ? std::string{} : active_managed[0];
+    bool opened = false;
+    {
+      std::lock_guard<std::mutex> lock(sm_mutex_);
+      opened = sm_->complete_resync_open(verified, expected_gate_epoch);
+    }
+    if (opened) {
+      clear_pending_rt_buffers();
+      RCLCPP_INFO(get_logger(),
+                  "[%s] ControllerMux gate -> OPEN after post-unlock resync (verified active='%s'); "
+                  "awaiting fresh operator input",
+                  arm_.c_str(), verified.empty() ? "none" : verified.c_str());
+      publish_status();
+    }
+  });
+}
+
 bool ControllerMuxNode::execute_switch(const std::string &deactivate_ctrl,
                                        const std::string &activate_ctrl,
                                        int required_ready_ticks,
+                                       uint64_t expected_gate_epoch,
                                        double &elapsed_ms_out,
                                        std::string &error_out) {
   const auto t0 = std::chrono::steady_clock::now();
+  if (!is_gate_open_at_epoch(expected_gate_epoch)) {
+    error_out = "hardware gate blocked before switch";
+    return false;
+  }
   if (!switch_client_->wait_for_service(std::chrono::milliseconds(200))) {
     error_out = "controller_manager/switch_controller service unavailable";
     return false;
@@ -678,14 +883,23 @@ bool ControllerMuxNode::execute_switch(const std::string &deactivate_ctrl,
     error_out = "switch_controllers timed out";
     return false;
   }
+  if (!is_gate_open_at_epoch(expected_gate_epoch)) {
+    error_out = "hardware gate blocked during switch";
+    return false;
+  }
 
-  // Recovery path: if STRICT switch failed because controller_manager state drifted
-  // (e.g. hardware fault-pause or external CLI deactivated our cached active controller),
-  // query actual active controllers for this arm and retry once with synchronized lists.
+  // Safe desync handling: ONLY resync if hardware gate is still OPEN and a real
+  // managed controller is currently active (e.g. external manual CLI mode change).
+  // NEVER activate a controller when all managed controllers were externally
+  // deactivated ([none]), as that indicates hardware fault-pause deactivation!
   if (!switched) {
     std::vector<std::string> actual_others;
     bool target_already_active = false;
     if (query_managed_active_controllers(activate_ctrl, actual_others, target_already_active)) {
+      if (!is_gate_open_at_epoch(expected_gate_epoch)) {
+        error_out = "hardware gate blocked during desync inspection";
+        return false;
+      }
       if (target_already_active && actual_others.empty()) {
         RCLCPP_WARN(
             get_logger(),
@@ -693,7 +907,7 @@ bool ControllerMuxNode::execute_switch(const std::string &deactivate_ctrl,
             "(cached '%s' was already inactive)",
             arm_.c_str(), activate_ctrl.c_str(), deactivate_ctrl.c_str());
         switched = true;
-      } else {
+      } else if (!actual_others.empty()) {
         std::vector<std::string> retry_act;
         if (!target_already_active) {
           retry_act.push_back(activate_ctrl);
@@ -712,10 +926,23 @@ bool ControllerMuxNode::execute_switch(const std::string &deactivate_ctrl,
           }
           RCLCPP_WARN(
               get_logger(),
-              "[%s] ControllerMux resynced after desync (cached '%s', actual active=[%s]) -> '%s'",
-              arm_.c_str(), deactivate_ctrl.c_str(),
-              others_str.empty() ? "none" : others_str.c_str(), activate_ctrl.c_str());
+              "[%s] ControllerMux resynced after external mode drift (cached '%s', actual active=[%s]) -> '%s'",
+              arm_.c_str(), deactivate_ctrl.c_str(), others_str.c_str(), activate_ctrl.c_str());
         }
+      } else {
+        // actual_others.empty() && !target_already_active -> all arm controllers are inactive!
+        // Refuse blind reactivation: require explicit hardware-state resync first.
+        {
+          std::lock_guard<std::mutex> lock(sm_mutex_);
+          sm_->mark_needs_resync("unexpectedly zero active arm controllers during switch");
+        }
+        RCLCPP_ERROR(
+            get_logger(),
+            "[%s] Refusing switch to '%s': all managed controllers are inactive (cached '%s'); "
+            "suspected hardware pause or external deactivation",
+            arm_.c_str(), activate_ctrl.c_str(), deactivate_ctrl.c_str());
+        error_out = "all managed controllers inactive; refused blind activation";
+        return false;
       }
     }
   }
@@ -726,10 +953,30 @@ bool ControllerMuxNode::execute_switch(const std::string &deactivate_ctrl,
     return false;
   }
 
-  // Wait for 1-2 fresh RT ticks so state/diagnostics/last_commanded_state_ are populated
+  if (!is_gate_open_at_epoch(expected_gate_epoch)) {
+    error_out = "hardware gate closed immediately after switch";
+    return false;
+  }
+
+  // Wait for 1-2 fresh RT ticks so state/diagnostics/last_commanded_state_ are populated.
   if (!wait_controller_ready(activate_ctrl, before_seq, required_ready_ticks)) {
-    // Non-fatal fallback: some plugins may throttle state topics; allow 1 RT period
-    std::this_thread::sleep_for(std::chrono::milliseconds(8));
+    if (!is_gate_open_at_epoch(expected_gate_epoch)) {
+      error_out = "hardware gate closed while waiting for controller readiness";
+      return false;
+    }
+    // Verify the controller is genuinely active and exclusive instead of blindly continuing.
+    std::vector<std::string> actual_others;
+    bool target_active = false;
+    if (!query_managed_active_controllers(activate_ctrl, actual_others, target_active) ||
+        !target_active || !actual_others.empty()) {
+      error_out = "controller readiness check failed and target is not exclusively active";
+      return false;
+    }
+  }
+
+  if (!is_gate_open_at_epoch(expected_gate_epoch)) {
+    error_out = "hardware gate closed before switch completion";
+    return false;
   }
 
   const auto t1 = std::chrono::steady_clock::now();
@@ -868,26 +1115,36 @@ void ControllerMuxNode::handle_rt_trigger(Channel ch,
       std::string err;
       const bool ok = execute_switch(
           decision.deactivate_controller, decision.activate_controller,
-          required_ready_ticks, elapsed_ms, err);
+          required_ready_ticks, decision.gate_epoch, elapsed_ms, err);
       if (ok) {
+        bool accepted = false;
         {
           std::lock_guard<std::mutex> lock(sm_mutex_);
-          sm_->complete_switch_success(decision.activate_controller, steady_now_s(), elapsed_ms);
+          accepted = sm_->complete_switch_success(
+              decision.activate_controller, steady_now_s(), elapsed_ms, decision.gate_epoch);
         }
-        RCLCPP_INFO(get_logger(),
-                    "[%s] Switched %s -> %s (channel=%s, %.2f ms)",
-                    arm_.c_str(), decision.deactivate_controller.c_str(),
-                    decision.activate_controller.c_str(), channel_name(ch), elapsed_ms);
-        // Replay cached trigger message once so single-shot commands are never dropped
-        {
-          std::lock_guard<std::mutex> mlock(pending_msg_mutex_);
-          replay_latest();
+        if (accepted) {
+          RCLCPP_INFO(get_logger(),
+                      "[%s] Switched %s -> %s (channel=%s, %.2f ms)",
+                      arm_.c_str(), decision.deactivate_controller.c_str(),
+                      decision.activate_controller.c_str(), channel_name(ch), elapsed_ms);
+          // Replay cached trigger message once only while gate remains open at same epoch.
+          if (is_gate_open_at_epoch(decision.gate_epoch)) {
+            std::lock_guard<std::mutex> mlock(pending_msg_mutex_);
+            replay_latest();
+          }
+        } else {
+          clear_pending_rt_buffers();
+          RCLCPP_WARN(get_logger(),
+                      "[%s] Discarded late switch completion -> %s after hardware gate change",
+                      arm_.c_str(), decision.activate_controller.c_str());
         }
       } else {
         {
           std::lock_guard<std::mutex> lock(sm_mutex_);
-          sm_->complete_switch_failure(err);
+          sm_->complete_switch_failure(err, decision.gate_epoch);
         }
+        clear_pending_rt_buffers();
         RCLCPP_ERROR(get_logger(), "[%s] Auto-switch failed: %s", arm_.c_str(), err.c_str());
       }
       publish_status();
@@ -895,7 +1152,11 @@ void ControllerMuxNode::handle_rt_trigger(Channel ch,
     return;
   }
 
-  // REJECT_BUSY or REJECT_UNSUPPORTED
+  if (decision.outcome == RequestOutcome::REJECT_HARDWARE_BLOCKED) {
+    clear_pending_rt_buffers();
+  }
+
+  // REJECT_BUSY, REJECT_UNSUPPORTED, or REJECT_HARDWARE_BLOCKED
   RCLCPP_WARN_THROTTLE(
       get_logger(), *get_clock(), 1000,
       "[%s] Ignored %s trigger: %s",
@@ -928,6 +1189,11 @@ void ControllerMuxNode::execute_joint_trajectory_goal(
     }
   };
 
+  if (!is_gate_open_at_epoch(initial_decision.gate_epoch)) {
+    abort_with(JointAction::Result::INVALID_GOAL, "Hardware safety gate blocked before trajectory dispatch");
+    return;
+  }
+
   if (initial_decision.outcome == RequestOutcome::NEED_SWITCH) {
     double elapsed_ms = 0.0;
     std::string err;
@@ -935,20 +1201,27 @@ void ControllerMuxNode::execute_joint_trajectory_goal(
     const int req_ticks = (control_mode_ == ControlMode::MIT) ? 2 : 1;
     const bool ok = execute_switch(
         initial_decision.deactivate_controller, initial_decision.activate_controller,
-        req_ticks, elapsed_ms, err);
+        req_ticks, initial_decision.gate_epoch, elapsed_ms, err);
     if (!ok) {
       {
         std::lock_guard<std::mutex> lock(sm_mutex_);
-        sm_->complete_switch_failure(err);
+        sm_->complete_switch_failure(err, initial_decision.gate_epoch);
       }
       RCLCPP_ERROR(get_logger(), "[%s] Switch before joint trajectory failed: %s",
                    arm_.c_str(), err.c_str());
       abort_with(JointAction::Result::INVALID_GOAL, "Controller switch failed: " + err);
       return;
     }
+    bool accepted = false;
     {
       std::lock_guard<std::mutex> lock(sm_mutex_);
-      sm_->complete_switch_success(initial_decision.activate_controller, steady_now_s(), elapsed_ms);
+      accepted = sm_->complete_switch_success(
+          initial_decision.activate_controller, steady_now_s(), elapsed_ms,
+          initial_decision.gate_epoch);
+    }
+    if (!accepted) {
+      abort_with(JointAction::Result::INVALID_GOAL, "Hardware gate blocked during switch");
+      return;
     }
     RCLCPP_INFO(get_logger(),
                 "[%s] Switched %s -> %s for joint_trajectory (%.2f ms)",
@@ -957,8 +1230,8 @@ void ControllerMuxNode::execute_joint_trajectory_goal(
     publish_status();
   }
 
-  if (server_goal->is_canceling()) {
-    abort_with(JointAction::Result::SUCCESSFUL, "Canceled before dispatch");
+  if (server_goal->is_canceling() || !is_gate_open_at_epoch(initial_decision.gate_epoch)) {
+    abort_with(JointAction::Result::INVALID_GOAL, "Canceled or hardware paused before dispatch");
     return;
   }
 
@@ -990,13 +1263,25 @@ void ControllerMuxNode::execute_joint_trajectory_goal(
     return;
   }
 
+  {
+    std::lock_guard<std::mutex> lock(active_action_mutex_);
+    active_joint_backend_goal_ = backend_goal;
+  }
+  ScopeExit clear_backend_goal{[this, backend_goal]() {
+    std::lock_guard<std::mutex> lock(active_action_mutex_);
+    if (active_joint_backend_goal_ == backend_goal) {
+      active_joint_backend_goal_.reset();
+    }
+  }};
+
   auto result_future = joint_action_client_->async_get_result(backend_goal);
   bool cancel_sent = false;
   while (rclcpp::ok() && !shutting_down_.load(std::memory_order_acquire)) {
     if (result_future.wait_for(std::chrono::milliseconds(10)) == std::future_status::ready) {
       break;
     }
-    if (server_goal->is_canceling() && !cancel_sent) {
+    const bool gate_broken = !is_gate_open_at_epoch(initial_decision.gate_epoch);
+    if ((server_goal->is_canceling() || gate_broken) && !cancel_sent) {
       cancel_sent = true;
       (void)joint_action_client_->async_cancel_goal(backend_goal);
     }
@@ -1045,26 +1330,38 @@ void ControllerMuxNode::execute_cartesian_trajectory_goal(
     }
   };
 
+  if (!is_gate_open_at_epoch(initial_decision.gate_epoch)) {
+    abort_with(1, "Hardware safety gate blocked before cartesian trajectory dispatch");
+    return;
+  }
+
   if (initial_decision.outcome == RequestOutcome::NEED_SWITCH) {
     double elapsed_ms = 0.0;
     std::string err;
     // Wait 2 controller_state ticks so CartesianTrajectoryController's last_commanded_state_ is finite
     const bool ok = execute_switch(
         initial_decision.deactivate_controller, initial_decision.activate_controller,
-        2, elapsed_ms, err);
+        2, initial_decision.gate_epoch, elapsed_ms, err);
     if (!ok) {
       {
         std::lock_guard<std::mutex> lock(sm_mutex_);
-        sm_->complete_switch_failure(err);
+        sm_->complete_switch_failure(err, initial_decision.gate_epoch);
       }
       RCLCPP_ERROR(get_logger(), "[%s] Switch before cartesian trajectory failed: %s",
                    arm_.c_str(), err.c_str());
       abort_with(1, "Controller switch failed: " + err);
       return;
     }
+    bool accepted = false;
     {
       std::lock_guard<std::mutex> lock(sm_mutex_);
-      sm_->complete_switch_success(initial_decision.activate_controller, steady_now_s(), elapsed_ms);
+      accepted = sm_->complete_switch_success(
+          initial_decision.activate_controller, steady_now_s(), elapsed_ms,
+          initial_decision.gate_epoch);
+    }
+    if (!accepted) {
+      abort_with(1, "Hardware gate blocked during switch");
+      return;
     }
     RCLCPP_INFO(get_logger(),
                 "[%s] Switched %s -> %s for cartesian_trajectory (%.2f ms)",
@@ -1073,8 +1370,8 @@ void ControllerMuxNode::execute_cartesian_trajectory_goal(
     publish_status();
   }
 
-  if (server_goal->is_canceling()) {
-    abort_with(0, "Canceled before dispatch");
+  if (server_goal->is_canceling() || !is_gate_open_at_epoch(initial_decision.gate_epoch)) {
+    abort_with(1, "Canceled or hardware paused before dispatch");
     return;
   }
 
@@ -1106,13 +1403,25 @@ void ControllerMuxNode::execute_cartesian_trajectory_goal(
     return;
   }
 
+  {
+    std::lock_guard<std::mutex> lock(active_action_mutex_);
+    active_cart_backend_goal_ = backend_goal;
+  }
+  ScopeExit clear_backend_goal{[this, backend_goal]() {
+    std::lock_guard<std::mutex> lock(active_action_mutex_);
+    if (active_cart_backend_goal_ == backend_goal) {
+      active_cart_backend_goal_.reset();
+    }
+  }};
+
   auto result_future = cart_action_client_->async_get_result(backend_goal);
   bool cancel_sent = false;
   while (rclcpp::ok() && !shutting_down_.load(std::memory_order_acquire)) {
     if (result_future.wait_for(std::chrono::milliseconds(10)) == std::future_status::ready) {
       break;
     }
-    if (server_goal->is_canceling() && !cancel_sent) {
+    const bool gate_broken = !is_gate_open_at_epoch(initial_decision.gate_epoch);
+    if ((server_goal->is_canceling() || gate_broken) && !cancel_sent) {
       cancel_sent = true;
       (void)cart_action_client_->async_cancel_goal(backend_goal);
     }
@@ -1142,7 +1451,11 @@ void ControllerMuxNode::publish_standby_pose() {
   }
   {
     std::lock_guard<std::mutex> lock(sm_mutex_);
-    if (sm_->active_controller() == cartesian_ctrl_ || sm_->is_switching()) {
+    // Only suppress standby TF2 pose when hardware is OPEN and cartesian_controller
+    // is verified active (or switching). During pause/rearm/resync, keep publishing
+    // measured current_pose so VR/RViz never stall waiting for current_pose.
+    if (sm_->is_hardware_open() &&
+        (sm_->active_controller() == cartesian_ctrl_ || sm_->is_switching())) {
       return;
     }
   }
@@ -1174,6 +1487,9 @@ void ControllerMuxNode::publish_status() {
   oss << std::fixed << std::setprecision(2)
       << "{\"arm\":\"" << json_escape(arm_) << "\""
       << ",\"control_mode\":\"" << control_mode_name(snap.control_mode) << "\""
+      << ",\"hw_gate\":\"" << hardware_gate_name(snap.hw_gate) << "\""
+      << ",\"gate_epoch\":" << snap.gate_epoch
+      << ",\"hw_block_reason\":\"" << json_escape(snap.hw_block_reason) << "\""
       << ",\"active_controller\":\"" << json_escape(snap.active_controller) << "\""
       << ",\"owner_channel\":\"" << channel_name(snap.owner_channel) << "\""
       << ",\"busy\":" << (snap.busy ? "true" : "false")

@@ -30,6 +30,7 @@
 #include "openarmx_hardware/can_bus_scheduler.hpp"
 #include "openarmx_hardware/motor_fault_hold.hpp"
 #include "openarmx_hardware/motor_health.hpp"
+#include "openarmx_hardware/pause_rearm_planner.hpp"
 #include "openarmx_hardware/torque_guard_runtime.hpp"
 #include "openarmx_hardware/visibility_control.h"
 #include "rclcpp/rclcpp.hpp"
@@ -231,7 +232,13 @@ class ArmHardware : public hardware_interface::SystemInterface {
   void observe_arm_faults();
   void write_motor_fault_hold(double dt);
   void suspend_faulted_controllers();
-  bool rearm_motion_controllers(std::string& message);
+  bool query_controllers_sync(
+      std::vector<ControllerSnapshot>& out, std::string& error,
+      std::chrono::milliseconds timeout = std::chrono::milliseconds(1500));
+  void rollback_group_arm_controllers_sync(
+      const std::array<bool, 2>& arm_configured,
+      const std::array<std::vector<std::string>, 2>& arm_joints);
+  bool rearm_motion_controllers(uint64_t request_id, std::string& message);
   bool validate_motor_state(
       std::size_t index, double position, double velocity,
       double torque, double temperature, double dt, int& reason_code) const;
@@ -317,6 +324,7 @@ class ArmHardware : public hardware_interface::SystemInterface {
   rclcpp::Client<controller_manager_msgs::srv::ListControllers>::SharedPtr pause_list_client_;
   rclcpp::Client<controller_manager_msgs::srv::SwitchController>::SharedPtr pause_switch_client_;
   rclcpp::Node::SharedPtr rearm_client_node_;
+  rclcpp::Client<controller_manager_msgs::srv::ListControllers>::SharedPtr rearm_list_client_;
   rclcpp::Client<controller_manager_msgs::srv::SwitchController>::SharedPtr rearm_switch_client_;
 
   std::atomic<bool> health_expected_active_{false};
@@ -343,6 +351,7 @@ class ArmHardware : public hardware_interface::SystemInterface {
   std::array<uint64_t, ARM_DOF> last_valid_rx_steady_ns_{};
   std::array<bool, ARM_DOF> state_initialized_{};
   std::array<uint64_t, ARM_DOF> rejected_state_counts_{};
+  std::array<int, ARM_DOF> last_reject_reason_{};
 
   // Dynamic gains (7 arm joints only)
   std::array<double, ARM_DOF> kp_values_{150.0, 150.0, 150.0, 150.0, 50.0, 50.0, 50.0};

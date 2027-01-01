@@ -12,6 +12,7 @@
 #include <realtime_tools/realtime_publisher.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>
+#include <std_msgs/msg/string.hpp>
 namespace openarmx_forward_controller {
 class ForwardController : public controller_interface::ControllerInterface {
 public:
@@ -49,7 +50,10 @@ private:
   bool guard_enabled_{false}, guard_was_blocked_{false};
   std::array<size_t,2> guard_indices_{};
   std::atomic<bool> guard_blocked_{false};
+  std::atomic<bool> hw_paused_{false};
+  bool hw_was_paused_{false};
   double guard_source_boundary_{0};
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr safety_sub_;
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr gripper_pub_;
   std::array<std::array<size_t, 5>, 7> cmd_idx_{};
   std::array<size_t, 7> state_idx_{};

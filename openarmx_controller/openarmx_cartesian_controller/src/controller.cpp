@@ -106,6 +106,7 @@ CB OpenArmXCartesianController::on_init() {
     auto_declare<double>("max_single_tick_step_rad", 0.15);
 
     // Cartesian safety, feedforward velocity & tracking
+    auto_declare<std::string>("safety_alert_topic", "");
     auto_declare<double>("command_timeout_s", 0.20);
     auto_declare<double>("wrench_timeout_s", 0.15);
     auto_declare<bool>("pose_jump_guard_enable", true);
@@ -367,11 +368,38 @@ CB OpenArmXCartesianController::on_configure(const rclcpp_lifecycle::State &) {
 
     const auto cmd_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort().durability_volatile();
 
+    // Hardware safety_alert pause gate (RELIABLE + TRANSIENT_LOCAL)
+    std::string safety_topic = n->get_parameter("safety_alert_topic").as_string();
+    if (safety_topic.empty()) {
+      const std::string side =
+          (joints_[0].find("right") != std::string::npos) ? "right" : "left";
+      safety_topic = "openarmx_" + side + "_hardware_params/safety_alert";
+    }
+    safety_sub_ = n->create_subscription<std_msgs::msg::String>(
+        safety_topic, rclcpp::QoS(1).reliable().transient_local(),
+        [this](const std_msgs::msg::String::ConstSharedPtr m) {
+          if (!m) return;
+          const std::string &d = m->data;
+          const bool paused =
+              d.rfind("MOTION_PAUSED", 0) == 0 ||
+              d.rfind("FAULT_LATCHED", 0) == 0 ||
+              d.rfind("MOTOR_HEALTH_FAULT", 0) == 0 ||
+              d.find("rearm=IN_PROGRESS") != std::string::npos;
+          if (paused) {
+            hw_paused_.store(true, std::memory_order_release);
+          } else if (d.rfind("OK", 0) == 0) {
+            hw_paused_.store(false, std::memory_order_release);
+          }
+        });
+
     // 1. Default-open primary interface: ~/target_pose (PoseStamped in base_frame)
     pose_sub_ = n->create_subscription<geometry_msgs::msg::PoseStamped>(
         "~/target_pose", cmd_qos,
         [this](const geometry_msgs::msg::PoseStamped::SharedPtr msg) {
-          if (!active_.load(std::memory_order_acquire)) return;
+          if (!active_.load(std::memory_order_acquire) ||
+              hw_paused_.load(std::memory_order_acquire)) {
+            return;
+          }
           if (!msg->header.frame_id.empty() && msg->header.frame_id != base_frame_) {
             rejected_msgs_.fetch_add(1, std::memory_order_relaxed);
             return;
@@ -404,7 +432,10 @@ CB OpenArmXCartesianController::on_configure(const rclcpp_lifecycle::State &) {
     twist_sub_ = n->create_subscription<geometry_msgs::msg::TwistStamped>(
         "~/target_twist", cmd_qos,
         [this](const geometry_msgs::msg::TwistStamped::SharedPtr msg) {
-          if (!active_.load(std::memory_order_acquire)) return;
+          if (!active_.load(std::memory_order_acquire) ||
+              hw_paused_.load(std::memory_order_acquire)) {
+            return;
+          }
           ReferenceFrame frame = ReferenceFrame::BASE;
           if (!msg->header.frame_id.empty()) {
             if (msg->header.frame_id == base_frame_) {
@@ -436,7 +467,10 @@ CB OpenArmXCartesianController::on_configure(const rclcpp_lifecycle::State &) {
     wrench_sub_ = n->create_subscription<geometry_msgs::msg::WrenchStamped>(
         "~/target_wrench", cmd_qos,
         [this](const geometry_msgs::msg::WrenchStamped::SharedPtr msg) {
-          if (!active_.load(std::memory_order_acquire)) return;
+          if (!active_.load(std::memory_order_acquire) ||
+              hw_paused_.load(std::memory_order_acquire)) {
+            return;
+          }
           ReferenceFrame frame = ReferenceFrame::BASE;
           if (!msg->header.frame_id.empty()) {
             if (msg->header.frame_id == base_frame_) {
@@ -847,9 +881,15 @@ CB OpenArmXCartesianController::on_activate(const rclcpp_lifecycle::State &) {
     const Vec7 &q_lo = kin_dyn_.lower();
     const Vec7 &q_hi = kin_dyn_.upper();
     constexpr double kMaxBumplessPosDeltaRad = 0.15;
+    const bool paused_at_activate = hw_paused_.load(std::memory_order_acquire);
+    hw_was_paused_ = paused_at_activate;
+    pose_buf_.writeFromNonRT(PoseCommand{});
+    twist_buf_.writeFromNonRT(TwistCommand{});
+    wrench_buf_.writeFromNonRT(WrenchCommand{});
 
     // Seed reference & solver cleanly from previous controller's held position command
     // (preserving gravity-sag holding error Delta_q) when valid, otherwise fall back to q_meas.
+    // Skip bumpless handoff when reactivating out of hardware fault pause: always hold q_meas.
     for (size_t i = 0; i < 7; ++i) {
       const int idx = static_cast<int>(i);
       const double q_meas = state_interfaces_[state_pos_idx_[i]].get_value();
@@ -857,7 +897,7 @@ CB OpenArmXCartesianController::on_activate(const rclcpp_lifecycle::State &) {
         throw std::runtime_error("non-finite initial joint state on " + joints_[i]);
       }
       double q_seed = q_meas;
-      if (control_mode_ != "speed") {
+      if (control_mode_ != "speed" && !paused_at_activate) {
         const double prev_cmd_q = command_interfaces_[cmd_idx_[i][0]].get_value();
         if (std::isfinite(prev_cmd_q) &&
             std::abs(prev_cmd_q - q_meas) <= kMaxBumplessPosDeltaRad &&
@@ -944,6 +984,9 @@ CB OpenArmXCartesianController::on_activate(const rclcpp_lifecycle::State &) {
 
 CB OpenArmXCartesianController::on_deactivate(const rclcpp_lifecycle::State &) {
   active_.store(false, std::memory_order_release);
+  pose_buf_.writeFromNonRT(PoseCommand{});
+  twist_buf_.writeFromNonRT(TwistCommand{});
+  wrench_buf_.writeFromNonRT(WrenchCommand{});
   solver_.reset();
   ff_limiter_.reset();
   for (size_t i = 0; i < 7; ++i) {
@@ -1018,38 +1061,41 @@ controller_interface::return_type OpenArmXCartesianController::update(
   ElbowGeometry elbow_geom;
   kin_dyn_.compute_fk_and_jacobian(q_solver_, solver_pose, jac_base, &elbow_geom);
 
-  // 3. TorqueGuard safety pause check (identical contract to OpenArmXForwardCommandController)
+  // 3. Hardware fault pause & TorqueGuard safety pause check
+  const bool hw_paused = hw_paused_.load(std::memory_order_acquire);
   bool guard_blocked = false;
   if (guard_enabled_) {
     const double gstate = state_interfaces_[guard_idx_[0]].get_value();
     guard_blocked = !std::isfinite(gstate) || (gstate >= 3.0 && gstate != 6.0);
-    if (guard_blocked || guard_was_blocked_) {
-      q_solver_ = measured_q;
-      q_ref_ = measured_q;
-      prev_dq_.setZero();
-      prev_out_dq_.setZero();
-      tracking_i_.setZero();
-      pos_err_filt_.setZero();
-      vel_err_filt_.setZero();
-      cog_ws1_.setZero();
-      cog_wc1_.setZero();
-      cog_ws2_.setZero();
-      cog_wc2_.setZero();
-      fallback_cycles_ = 0;
-      for (size_t i = 0; i < 7; ++i) {
-        shaper_[i].reset(measured_q[static_cast<int>(i)]);
-      }
-      solver_.reset();
-      ff_limiter_.reset();
-      kin_dyn_.compute_fk_and_jacobian(q_solver_, solver_pose, jac_base, &elbow_geom);
-      arbiter_.reset(solver_pose, now_s);
-    }
-    guard_was_blocked_ = guard_blocked;
   }
+  const bool safety_blocked = guard_blocked || hw_paused;
+  if (safety_blocked || guard_was_blocked_ || hw_was_paused_) {
+    q_solver_ = measured_q;
+    q_ref_ = measured_q;
+    prev_dq_.setZero();
+    prev_out_dq_.setZero();
+    tracking_i_.setZero();
+    pos_err_filt_.setZero();
+    vel_err_filt_.setZero();
+    cog_ws1_.setZero();
+    cog_wc1_.setZero();
+    cog_ws2_.setZero();
+    cog_wc2_.setZero();
+    fallback_cycles_ = 0;
+    for (size_t i = 0; i < 7; ++i) {
+      shaper_[i].reset(measured_q[static_cast<int>(i)]);
+    }
+    solver_.reset();
+    ff_limiter_.reset();
+    kin_dyn_.compute_fk_and_jacobian(q_solver_, solver_pose, jac_base, &elbow_geom);
+    arbiter_.reset(solver_pose, now_s);
+  }
+  guard_was_blocked_ = guard_blocked;
+  hw_was_paused_ = hw_paused;
 
   // 4. Arbitrate Pose / Twist / Wrench channels
   ArbitratedCommand arb;
-  if (!guard_blocked) {
+  if (!safety_blocked) {
     arb = arbiter_.evaluate(s, pose_cmd, twist_cmd, wrench_cmd, solver_pose, now_s, dt);
   }
 
@@ -1061,7 +1107,7 @@ controller_interface::return_type OpenArmXCartesianController::update(
   bool hold_last_active = false;
 
   const bool should_solve =
-      !guard_blocked &&
+      !safety_blocked &&
       (arb.active_source != MotionSource::NONE || (arb.wrench_fresh && s.wrench_admittance_enable));
 
   if (should_solve) {

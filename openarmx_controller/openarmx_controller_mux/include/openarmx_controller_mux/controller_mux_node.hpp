@@ -57,8 +57,18 @@ class ControllerMuxNode : public rclcpp::Node {
   bool execute_switch(const std::string &deactivate_ctrl,
                       const std::string &activate_ctrl,
                       int required_ready_ticks,
+                      uint64_t expected_gate_epoch,
                       double &elapsed_ms_out,
                       std::string &error_out);
+
+  // Hardware pause / rearm safety gate handlers
+  void handle_safety_alert(const std_msgs::msg::String::ConstSharedPtr &msg);
+  void handle_hardware_blocked(HardwareGateState state, const std::string &reason);
+  void check_safety_alert_freshness();
+  void trigger_post_unlock_resync(uint64_t expected_gate_epoch);
+  void clear_pending_rt_buffers();
+  void cancel_active_backend_actions();
+  bool is_gate_open_at_epoch(uint64_t expected_gate_epoch) const;
 
   uint64_t current_ready_seq(const std::string &ctrl_name) const;
   void bump_ready_seq(const std::string &ctrl_name);
@@ -107,6 +117,20 @@ class ControllerMuxNode : public rclcpp::Node {
   double pending_goal_timeout_s_{2.0};
   int readiness_wait_ms_{40};
   bool enable_raw_ctc_topic_trigger_{false};
+  bool require_hardware_safety_gate_{true};
+  std::string safety_alert_topic_;
+  double safety_alert_timeout_s_{0.8};
+
+  // Hardware safety gate tracking
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr safety_alert_sub_;
+  std::atomic<double> last_safety_msg_steady_s_{0.0};
+  std::atomic<bool> safety_msg_received_{false};
+  std::atomic<bool> resync_in_flight_{false};
+
+  // Active backend trajectory goal handles (canceled immediately on hardware pause)
+  std::mutex active_action_mutex_;
+  JointClientGoalHandle::SharedPtr active_joint_backend_goal_;
+  CartClientGoalHandle::SharedPtr active_cart_backend_goal_;
 
   // State machine
   mutable std::mutex sm_mutex_;
