@@ -972,13 +972,19 @@ void ArmHardware::suspend_faulted_controllers() {
     return;
   }
 
-  pause_cleanup_busy_ = true;
-  if (group) {
-    group->pending_cleanup_ops.fetch_add(1, std::memory_order_acq_rel);
-  }
+  // The list callback and any follow-up switch share one cleanup operation.
   struct CleanupOpGuard {
     ArmHardware* self;
     std::shared_ptr<FaultPauseGroup> grp;
+    CleanupOpGuard(ArmHardware* owner, const std::shared_ptr<FaultPauseGroup>& group)
+        : self(owner), grp(group) {
+      self->pause_cleanup_busy_ = true;
+      if (grp) {
+        grp->pending_cleanup_ops.fetch_add(1, std::memory_order_acq_rel);
+      }
+    }
+    CleanupOpGuard(const CleanupOpGuard&) = delete;
+    CleanupOpGuard& operator=(const CleanupOpGuard&) = delete;
     ~CleanupOpGuard() {
       self->pause_cleanup_busy_ = false;
       if (grp) {
@@ -986,7 +992,7 @@ void ArmHardware::suspend_faulted_controllers() {
       }
     }
   };
-  auto op_guard = std::make_shared<CleanupOpGuard>(CleanupOpGuard{this, group});
+  auto op_guard = std::make_shared<CleanupOpGuard>(this, group);
 
   using List = controller_manager_msgs::srv::ListControllers;
   using Switch = controller_manager_msgs::srv::SwitchController;
@@ -2396,7 +2402,12 @@ bool ArmHardware::rearm_motion_controllers(uint64_t request_id, std::string& mes
     return s;
   };
 
-  // 1. Wait briefly for any in-flight pause cleanup RPC to settle before planning.
+  // 1. Our own cleanup callback needs this single-threaded executor to finish.
+  if (pause_cleanup_busy_) {
+    message = "本臂控制器仍在清理，运动保持暂停，请稍后重试";
+    return false;
+  }
+  // A peer arm can finish cleanup on its own executor.
   const auto cleanup_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
   while (group->pending_cleanup_ops.load(std::memory_order_acquire) > 0) {
     if (std::chrono::steady_clock::now() >= cleanup_deadline) {
